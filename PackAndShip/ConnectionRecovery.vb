@@ -164,22 +164,30 @@ Public NotInheritable Class ConnectionRecovery
     End Function
 
     Private Shared Function IsPendingCommitted(p As PendingPackingOperation,
-                                                     state As PaSPackedContainer) As Boolean
+                                               state As PaSPackedContainer) As Boolean
         If state Is Nothing Then Return False
+        ' Timestamps are server UTC and the intent is local UTC. A skewed clock
+        ' can cause a false negative (manual review), never an unsafe replay.
+        Dim oldest = p.CreatedUtc.AddMinutes(-5)
         Select Case p.Kind
             Case "ADD_PIECE"
                 Return state.Pieces.Any(Function(x) x.LevelNumber = p.LevelNumber AndAlso
+                    x.ScannedByUserId = p.ActorUserId AndAlso x.ScannedAt >= oldest AndAlso
                     String.Equals(x.SsiCode, p.Ssi, StringComparison.Ordinal) AndAlso
                     String.Equals(x.ClientCode, p.Client, StringComparison.Ordinal))
             Case "CLOSE_LEVEL"
                 Return state.Levels.Any(Function(x) x.LevelNumber = p.LevelNumber AndAlso
-                    x.Status = "CLOSED")
+                    x.Status = "CLOSED" AndAlso x.ClosedByUserId.HasValue AndAlso
+                    x.ClosedByUserId.Value = p.ActorUserId AndAlso x.ClosedAt.HasValue AndAlso
+                    x.ClosedAt.Value >= oldest)
             Case "CLOSE_PALLET"
-                Return state.Status = "CLOSED"
-            Case "CLOSE_PARTIAL"
-                Return state.Status = "PARTIAL"
-            Case "CANCEL_EMPTY"
-                Return state.Status = "CANCELLED"
+                Return state.Status = "CLOSED" AndAlso state.ClosedByUserId.HasValue AndAlso
+                    state.ClosedByUserId.Value = p.ActorUserId AndAlso state.ClosedAt.HasValue AndAlso
+                    state.ClosedAt.Value >= oldest
+            Case "CLOSE_PARTIAL", "CANCEL_EMPTY"
+                ' Legacy local intents lack the request ID that proves approval
+                ' completion; status alone does not identify this action.
+                Return False
         End Select
         Return False
     End Function

@@ -177,7 +177,8 @@ Public Partial Class PalletScannerView
 
     Public ReadOnly Property HasPendingSqlAction As Boolean
         Get
-            Return ConnectionRecovery.Pending() IsNot Nothing
+            Return ConnectionRecovery.Pending() IsNot Nothing OrElse
+                   ScanRejectionHold.Pending() IsNot Nothing
         End Get
     End Property
 
@@ -200,7 +201,65 @@ Public Partial Class PalletScannerView
     End Sub
 
     Public Sub RequestPendingSqlReview()
-        ReviewPendingSql(Me, EventArgs.Empty)
+        Try
+            If ConnectionRecovery.Pending() IsNot Nothing Then
+                ReviewPendingSql(Me, EventArgs.Empty)
+            ElseIf ScanRejectionHold.Pending() IsNot Nothing Then
+                ReviewPendingRejection()
+            Else
+                Dim result = ConnectionRecovery.CheckAndRecover()
+                Dim synchronized = If(result.StartsWith("REVIEW REQUIRED"),
+                    result, SynchronizeStationWithCcs())
+                Dim ready = synchronized.StartsWith("SYNC_OK")
+                SetCcsAvailability(ready)
+                scanStatus.Text = synchronized
+                scanStatus.ForeColor = If(ready, Color.DarkGreen, Color.DarkRed)
+            End If
+        Catch ex As Exception
+            SetCcsAvailability(False)
+            MessageBox.Show("No fue posible conciliar la estación con CCS: " & ex.Message,
+                            "Revisión SQL", MessageBoxButtons.OK, MessageBoxIcon.Error)
+        End Try
+    End Sub
+
+    Private Sub ReviewPendingRejection()
+        Dim hold = ScanRejectionHold.Pending()
+        If hold Is Nothing Then Return
+
+        ' A response may have been lost after committing the original token.
+        If RejectionAuthorizationData.HasRegisteredEvent(hold.ContainerId, hold.EventToken) Then
+            ScanRejectionHold.ClearIfRegistered(hold.ContainerId)
+            StationRecoveryJournal.Record("REJECTION_EVENT_CONFIRMED", "", hold.ContainerId)
+        Else
+            If hold.ActorUserId <= 0 OrElse hold.ActorUserId <> SessionContext.UserId Then
+                Throw New InvalidOperationException(
+                    "Este rechazo fue generado por otra sesión o versión anterior. " &
+                    "No se reenviará con un usuario diferente. Solicita revisión de TI.")
+            End If
+            If MessageBox.Show(
+                "CCS no registra todavía el evento de rechazo guardado en esta estación." &
+                Environment.NewLine & "¿Registrar ahora el MISMO evento con su folio único?" &
+                Environment.NewLine & "No se empacará ninguna pieza.",
+                "Conciliar rechazo pendiente",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning) <> DialogResult.Yes Then Return
+            Dim info = RejectionAuthorizationData.Register(
+                hold.ContainerId, hold.RejectionType, hold.SsiCode, hold.ClientCode,
+                hold.Reason, hold.EventToken)
+            If info Is Nothing OrElse Not RejectionAuthorizationData.HasRegisteredEvent(
+                hold.ContainerId, hold.EventToken) Then
+                Throw New InvalidOperationException("CCS no confirmó el evento de rechazo.")
+            End If
+            ScanRejectionHold.ClearIfRegistered(hold.ContainerId)
+            StationRecoveryJournal.Record("REJECTION_EVENT_REGISTERED", "", hold.ContainerId)
+        End If
+
+        Dim result = SynchronizeStationWithCcs()
+        SetCcsAvailability(result.StartsWith("SYNC_OK"))
+        scanStatus.Text = "Rechazo local conciliado. " & result
+        MessageBox.Show(
+            "El rechazo quedó registrado en CCS. Verifica sus autorizaciones " &
+            "antes de intentar escanear una pieza nueva.",
+            "Rechazo conciliado", MessageBoxButtons.OK, MessageBoxIcon.Information)
     End Sub
 
     Private Sub BindScannerEvents()
@@ -296,13 +355,9 @@ Public Partial Class PalletScannerView
         Try
             Dim localHold = ScanRejectionHold.Pending()
             If localHold IsNot Nothing Then
-                Dim registered = RejectionAuthorizationData.Register(
-                    localHold.ContainerId, localHold.RejectionType, localHold.SsiCode,
-                    localHold.ClientCode, localHold.Reason, localHold.EventToken)
-                If registered Is Nothing Then
-                    Throw New InvalidOperationException("CCS no confirmó el rechazo pendiente.")
-                End If
-                ScanRejectionHold.ClearIfRegistered(localHold.ContainerId)
+                scanStatus.ForeColor = Color.DarkRed
+                scanStatus.Text = "Rechazo local pendiente. Presiona el estado CCS para conciliarlo."
+                Return False
             End If
             If activeContainer Is Nothing OrElse activeContainer.Status <> "OPEN" Then Return True
             Dim blocked = RejectionAuthorizationData.Pending(activeContainer.Id)
@@ -344,6 +399,7 @@ Public Partial Class PalletScannerView
             ' Guardar primero el incidente en disco para no perderlo si CCS falla.
             Dim incident As New UnregisteredScanRejection With {
                 .ContainerId = activeContainer.Id,
+                .ActorUserId = SessionContext.UserId,
                 .RejectionType = kind,
                 .SsiCode = firstQr.Text.Trim(),
                 .ClientCode = secondQr.Text.Trim(),
@@ -379,6 +435,11 @@ Public Partial Class PalletScannerView
     End Sub
 
     Private Sub VerifyAndRecord()
+        If Not ccsAvailable Then
+            scanStatus.ForeColor = Color.DarkRed
+            scanStatus.Text = "CCS no está confirmado. Escaneo detenido."
+            Return
+        End If
         If autoScanBusy Then Return
         autoScanBusy = True
         Try

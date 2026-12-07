@@ -76,6 +76,36 @@ Public NotInheritable Class PalletActionAuthorizationData
         End Using
     End Sub
 
+    ' The request status is written in the SAME CCS transaction as the pallet
+    ' mutation. A completed, matching request proves commit even if the client
+    ' lost the network response. Never reexecute the operation on a guess.
+    Public Shared Function ConfirmCompleted(requestId As Long, containerId As Integer,
+                                            kind As String, targetPartId As Integer) As Boolean
+        Using cn = PackAndShipData.CreateConnection()
+            Using cmd As New SqlCommand(
+                "SELECT status,completed_at FROM dbo.ssi_PaS_PalletActionRequests " &
+                "WHERE request_id=@request AND container_id=@container " &
+                "AND action_type=@kind AND requested_by_user_id=@actor " &
+                "AND ((@target IS NULL AND target_pn_id IS NULL) OR target_pn_id=@target)", cn)
+                cmd.Parameters.Add("@request", SqlDbType.BigInt).Value = requestId
+                cmd.Parameters.Add("@container", SqlDbType.Int).Value = containerId
+                cmd.Parameters.Add("@kind", SqlDbType.VarChar, 20).Value = kind
+                cmd.Parameters.Add("@actor", SqlDbType.Int).Value = SessionContext.UserId
+                cmd.Parameters.Add("@target", SqlDbType.Int).Value =
+                    If(targetPartId > 0, CType(targetPartId, Object), DBNull.Value)
+                Using rd = cmd.ExecuteReader()
+                    If Not rd.Read() Then
+                        Throw New InvalidOperationException(
+                            "No se encontró la solicitud exacta en CCS. Solicita revisión de TI.")
+                    End If
+                    Return String.Equals(rd.GetString(0), "COMPLETED",
+                                         StringComparison.OrdinalIgnoreCase) AndAlso
+                           Not rd.IsDBNull(1)
+                End Using
+            End Using
+        End Using
+    End Function
+
     Public Shared Sub Complete(requestId As Long, Optional kind As String = "")
         Dim recovery = kind = "REOPEN_PARTIAL" OrElse kind = "CORRECT_EMPTY_MODEL"
         Using cn = PackAndShipData.CreateConnection()

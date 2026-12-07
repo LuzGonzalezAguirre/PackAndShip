@@ -26,7 +26,9 @@ Public NotInheritable Class PaSHistoryData
             "JOIN dbo.ssi_PartNumbers pn ON pn.pn_id=cfg.pn_id " &
             "JOIN dbo.ssi_PaS_Users creator ON creator.user_id=c.created_by_user_id " &
             "LEFT JOIN dbo.ssi_PaS_Users closer ON closer.user_id=c.closed_by_user_id " &
-            "LEFT JOIN dbo.ssi_PaS_PartialClosures pc ON pc.container_id=c.container_id " &
+            "OUTER APPLY (SELECT TOP(1) pc.* FROM dbo.ssi_PaS_PartialClosures pc " &
+            "WHERE pc.container_id=c.container_id " &
+            "ORDER BY pc.authorized_at DESC, pc.partial_closure_id DESC) pc " &
             "LEFT JOIN dbo.ssi_PaS_PalletTransfers as outx ON outx.source_container_id=c.container_id " &
             "LEFT JOIN dbo.ssi_PaS_Containers dst ON dst.container_id=outx.destination_container_id " &
             "LEFT JOIN dbo.ssi_PaS_PalletTransfers as inx ON inx.destination_container_id=c.container_id " &

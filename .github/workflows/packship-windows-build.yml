@@ -1,0 +1,64 @@
+name: PackAndShip Windows build
+
+on:
+  pull_request:
+    paths:
+      - "PackAndShip/**"
+      - "sql/**"
+      - ".github/workflows/packship-windows-build.yml"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+      - name: Install .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      # PackAndShipData.vb is intentionally gitignored because the real file
+      # contains the local SQL connection configuration. This stub is created
+      # only on the isolated CI runner and throws for every data operation.
+      - name: Generate nonfunctional CI-only data access stub
+        shell: pwsh
+        run: |
+          $stub = @'
+          Imports Microsoft.Data.SqlClient
+
+          Public Class BusinessUnit
+              Public Property Id As Integer
+              Public Property Name As String = ""
+          End Class
+
+          Public Class CiLoginIdentity
+              Public Property Id As Integer
+              Public Property Name As String = ""
+              Public Property Barcode As String = ""
+              Public Property RoleId As Integer
+              Public Property RoleName As String = ""
+              Public Property CanModifySetup As Boolean
+          End Class
+
+          Public NotInheritable Class PackAndShipData
+              Private Sub New()
+              End Sub
+
+              Public Shared Function CreateConnection() As SqlConnection
+                  Throw New InvalidOperationException("CI stub: no SQL connection.")
+              End Function
+
+              Public Shared Function GetBusinessUnits() As List(Of BusinessUnit)
+                  Throw New InvalidOperationException("CI stub: no SQL connection.")
+              End Function
+
+              Public Shared Function Authenticate(barcode As String, password As String) As CiLoginIdentity
+                  Throw New InvalidOperationException("CI stub: no authentication.")
+              End Function
+          End Class
+          '@
+          Set-Content -Path PackAndShip/PackAndShipData.vb -Value $stub -Encoding utf8
+      - name: Restore
+        run: dotnet restore PackAndShip/PackAndShip.vbproj
+      - name: Build WinForms
+        run: dotnet build PackAndShip/PackAndShip.vbproj -c Release --no-restore

@@ -6,9 +6,16 @@ Public NotInheritable Class PalletActionAuthorizationData
     End Sub
 
     Public Shared Function BeginAction(containerId As Integer, kind As String,
-                                       reason As String) As Long
+                                       reason As String, Optional targetPartId As Integer = 0) As Long
+        Dim recovery = kind = "REOPEN_PARTIAL" OrElse kind = "CORRECT_EMPTY_MODEL"
         Using cn = PackAndShipData.CreateConnection()
-            Using cmd As New SqlCommand(PaSDirectSql.BeginPalletAction, cn)
+            Using cmd As New SqlCommand(If(recovery, "dbo.ssi_PaS_BeginRecoveryAction",
+                                           PaSDirectSql.BeginPalletAction), cn)
+                If recovery Then
+                    cmd.CommandType = CommandType.StoredProcedure
+                    cmd.Parameters.Add("@target_pn_id", SqlDbType.Int).Value =
+                        If(targetPartId > 0, CType(targetPartId, Object), DBNull.Value)
+                End If
                 cmd.Parameters.Add("@container_id", SqlDbType.Int).Value = containerId
                 cmd.Parameters.Add("@action_type", SqlDbType.VarChar, 20).Value = kind
                 cmd.Parameters.Add("@packing_user_id", SqlDbType.Int).Value = SessionContext.UserId
@@ -21,7 +28,7 @@ Public NotInheritable Class PalletActionAuthorizationData
     Public Shared Function GetPending(containerId As Integer, kind As String) As DataRow
         Using cn = PackAndShipData.CreateConnection()
             Using cmd As New SqlCommand(
-                "SELECT request_id,reason,requested_by_user_id FROM dbo.ssi_PaS_PalletActionRequests " &
+                "SELECT request_id,reason,requested_by_user_id,target_pn_id FROM dbo.ssi_PaS_PalletActionRequests " &
                 "WHERE container_id=@container AND action_type=@kind AND status='PENDING'", cn)
                 cmd.Parameters.Add("@container", SqlDbType.Int).Value = containerId
                 cmd.Parameters.Add("@kind", SqlDbType.VarChar, 20).Value = kind
@@ -69,9 +76,12 @@ Public NotInheritable Class PalletActionAuthorizationData
         End Using
     End Sub
 
-    Public Shared Sub Complete(requestId As Long)
+    Public Shared Sub Complete(requestId As Long, Optional kind As String = "")
+        Dim recovery = kind = "REOPEN_PARTIAL" OrElse kind = "CORRECT_EMPTY_MODEL"
         Using cn = PackAndShipData.CreateConnection()
-            Using cmd As New SqlCommand(PaSDirectSql.CompletePalletAction, cn)
+            Using cmd As New SqlCommand(If(recovery, "dbo.ssi_PaS_CompleteRecoveryAction",
+                                           PaSDirectSql.CompletePalletAction), cn)
+                If recovery Then cmd.CommandType = CommandType.StoredProcedure
                 cmd.Parameters.Add("@request_id", SqlDbType.BigInt).Value = requestId
                 cmd.Parameters.Add("@packing_user_id", SqlDbType.Int).Value = SessionContext.UserId
                 cmd.ExecuteNonQuery()

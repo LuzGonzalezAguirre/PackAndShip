@@ -8,6 +8,7 @@ Public Partial Class PalletActionAuthorizationForm
 
     Private ReadOnly containerId As Integer
     Private ReadOnly actionKind As String
+    Private ReadOnly targetPartId As Integer
     Private requestId As Long
     Private completed As Boolean
     Private approvalInProgress As Boolean
@@ -17,12 +18,31 @@ Public Partial Class PalletActionAuthorizationForm
     End Sub
 
     Public Sub New(container As PaSPackedContainer, cancelEmpty As Boolean)
+        Me.New(container, If(cancelEmpty, "CANCEL_EMPTY", "CLOSE_PARTIAL"))
+    End Sub
+
+    Public Sub New(container As PaSPackedContainer, kind As String,
+                   Optional newPartId As Integer = 0, Optional newPartLabel As String = "")
         Me.New()
         containerId = container.Id
-        actionKind = If(cancelEmpty, "CANCEL_EMPTY", "CLOSE_PARTIAL")
-        titleLabel.Text = If(cancelEmpty, "CANCELAR PALLET VACÍO", "CERRAR PALLET PARCIAL")
+        actionKind = kind
+        targetPartId = newPartId
+        Select Case kind
+            Case "CANCEL_EMPTY"
+                titleLabel.Text = "CANCELAR PALLET VACÍO"
+            Case "CLOSE_PARTIAL"
+                titleLabel.Text = "CERRAR PALLET PARCIAL"
+            Case "REOPEN_PARTIAL"
+                titleLabel.Text = "REABRIR PALLET PARCIAL"
+            Case "CORRECT_EMPTY_MODEL"
+                If newPartId <= 0 Then Throw New ArgumentException("Selecciona el modelo correcto.")
+                titleLabel.Text = "CORREGIR MODELO DE PALLET VACÍO"
+            Case Else
+                Throw New ArgumentException("Acción de pallet desconocida.", NameOf(kind))
+        End Select
         palletLabel.Text = "CONTENEDOR " & container.Code & "  |  " &
-            container.PieceTotal & " / " & container.RequiredTotal & " piezas"
+            container.PieceTotal & " / " & container.RequiredTotal & " piezas" &
+            If(kind = "CORRECT_EMPTY_MODEL", "  |  Nuevo modelo: " & newPartLabel, "")
         AddHandler startButton.Click, AddressOf StartRequest
         AddHandler approveButton.Click, AddressOf ApproveRequest
         AddHandler barcodeInput.KeyDown, AddressOf BarcodeEnter
@@ -51,6 +71,12 @@ Public Partial Class PalletActionAuthorizationForm
                 Throw New UnauthorizedAccessException(
                     "Existe una solicitud iniciada por otro operador. Solicita su revisión.")
             End If
+            If actionKind = "CORRECT_EMPTY_MODEL" AndAlso
+               (previous.IsNull("target_pn_id") OrElse
+                Convert.ToInt32(previous("target_pn_id")) <> targetPartId) Then
+                Throw New InvalidOperationException(
+                    "Hay una corrección pendiente para otro modelo; termina esa solicitud primero.")
+            End If
             requestId = Convert.ToInt64(previous("request_id"))
             reasonInput.Text = Convert.ToString(previous("reason"))
             reasonInput.ReadOnly = True
@@ -69,7 +95,7 @@ Public Partial Class PalletActionAuthorizationForm
                 Throw New ArgumentException("El motivo debe tener al menos 10 caracteres.")
             End If
             requestId = PalletActionAuthorizationData.BeginAction(
-                containerId, actionKind, reasonInput.Text)
+                containerId, actionKind, reasonInput.Text, targetPartId)
             reasonInput.ReadOnly = True
             startButton.Enabled = False
             RefreshApprovals()
@@ -165,14 +191,18 @@ Public Partial Class PalletActionAuthorizationForm
         If MessageBox.Show(
             If(actionKind = "CANCEL_EMPTY",
                 "¿Cancelar definitivamente este contenedor vacío?",
-                "¿Cerrar definitivamente este pallet como PARCIAL?") &
-            Environment.NewLine & "Esta operación no se puede deshacer.",
+               If(actionKind = "CLOSE_PARTIAL",
+                "¿Cerrar definitivamente este pallet como PARCIAL?",
+               If(actionKind = "REOPEN_PARTIAL",
+                "¿Reabrir este pallet parcial para completar más piezas?",
+                "¿Cambiar el modelo del pallet vacío y reabrirlo?"))) &
+            Environment.NewLine & "La operación quedará registrada en auditoría.",
             "Confirmar operación de pallet",
             MessageBoxButtons.YesNo, MessageBoxIcon.Warning) <> DialogResult.Yes Then Return
         completeButton.Enabled = False
         Try
             ' SQL verifica las aprobaciones de nuevo, en la transacción final.
-            PalletActionAuthorizationData.Complete(requestId)
+            PalletActionAuthorizationData.Complete(requestId, actionKind)
             completed = True
             DialogResult = DialogResult.OK
             Close()

@@ -1,6 +1,8 @@
 -- 026_pallet_recovery_and_repeat_partial.sql
 -- CCS / PackAndShip phase 1. Run ONCE in staging before deploying the new WinForms binary.
 -- This migration preserves existing containers, pieces, authorizations and audit history.
+USE CCS;
+GO
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
 GO

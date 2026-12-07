@@ -24,6 +24,8 @@ Public Class PalletHistoryForm
 
 
     Private selectedId As Integer
+    Private ReadOnly reopenButton As New Button()
+    Private ReadOnly correctModelButton As New Button()
 
     Public Sub New()
         InitializeComponent()
@@ -33,6 +35,16 @@ Public Class PalletHistoryForm
         toPicker.Value = DateTime.Today
         removeButton.Visible = SessionContext.CanModifySetup
         dismissButton.Visible = SessionContext.UserId > 0
+        reopenButton.Text = "Reabrir parcial"
+        reopenButton.Location = New Point(839, 7)
+        reopenButton.Size = New Size(155, 31)
+        reopenButton.Visible = SessionContext.UserId > 0
+        correctModelButton.Text = "Corregir modelo vacío"
+        correctModelButton.Location = New Point(1005, 7)
+        correctModelButton.Size = New Size(195, 31)
+        correctModelButton.Visible = SessionContext.UserId > 0
+        actions.Controls.Add(reopenButton)
+        actions.Controls.Add(correctModelButton)
         BindEvents()
         AddHandler Shown, Sub() RefreshHistory()
     End Sub
@@ -53,6 +65,8 @@ Public Class PalletHistoryForm
         AddHandler exportSummaryButton.Click, Sub() ExportGrid(grid, "pallet_report")
         AddHandler removeButton.Click, AddressOf RemoveSelectedPiece
         AddHandler dismissButton.Click, AddressOf CancelSelectedPallet
+        AddHandler reopenButton.Click, AddressOf ReopenSelectedPallet
+        AddHandler correctModelButton.Click, AddressOf CorrectSelectedPalletModel
         AddHandler grid.SelectionChanged, AddressOf SelectedPalletChanged
         AddHandler exportPieces.Click, Sub() ExportGrid(pieces, "Pieces_and_Q-Wall_Inspection_IDs")
         AddHandler exportLevels.Click, Sub() ExportGrid(levels, "Levels")
@@ -118,6 +132,14 @@ Public Class PalletHistoryForm
             pieces.Rows.Count = 0 AndAlso
             Not levels.Rows.Cast(Of DataGridViewRow)().Any(
                 Function(row) Convert.ToString(row.Cells("Status").Value) = "CLOSED")
+        Dim selectedStatus = If(grid.SelectedRows.Count > 0,
+            Convert.ToString(grid.SelectedRows(0).Cells("Status").Value), "")
+        reopenButton.Enabled = SessionContext.UserId > 0 AndAlso selectedStatus = "PARTIAL" AndAlso
+            pieces.Rows.Count > 0
+        correctModelButton.Enabled = SessionContext.UserId > 0 AndAlso
+            selectedStatus = "CANCELLED" AndAlso pieces.Rows.Count = 0 AndAlso
+            Not levels.Rows.Cast(Of DataGridViewRow)().Any(
+                Function(row) Convert.ToString(row.Cells("Status").Value) = "CLOSED")
     End Sub
 
     Private Function ReasonDialog(action As String) As String
@@ -181,6 +203,96 @@ Public Class PalletHistoryForm
             End Using
         Catch ex As Exception
             MessageBox.Show(ex.Message, "Cancelación bloqueada",
+                            MessageBoxButtons.OK, MessageBoxIcon.Warning)
+        End Try
+    End Sub
+
+    Private Sub ReopenSelectedPallet(sender As Object, e As EventArgs)
+        If Not reopenButton.Enabled OrElse selectedId <= 0 Then Return
+        Try
+            If ConnectionRecovery.Pending() IsNot Nothing OrElse ScanRejectionHold.Pending() IsNot Nothing Then
+                Throw New InvalidOperationException(
+                    "Existen operaciones SQL o rechazos pendientes de conciliación en la estación.")
+            End If
+            Dim pallet = PaSPackingData.ReadContainer(selectedId)
+            If pallet Is Nothing OrElse pallet.Status <> "PARTIAL" OrElse
+               pallet.PieceTotal <= 0 OrElse pallet.PieceTotal >= pallet.RequiredTotal Then
+                Throw New InvalidOperationException("El pallet debe estar PARCIAL y tener piezas pendientes.")
+            End If
+            Using dialog As New PalletActionAuthorizationForm(pallet, "REOPEN_PARTIAL")
+                If dialog.ShowDialog(Me) = DialogResult.OK Then RefreshHistory()
+            End Using
+        Catch ex As Exception
+            MessageBox.Show(ex.Message, "Reapertura bloqueada",
+                            MessageBoxButtons.OK, MessageBoxIcon.Warning)
+        End Try
+    End Sub
+
+    Private Sub CorrectSelectedPalletModel(sender As Object, e As EventArgs)
+        If Not correctModelButton.Enabled OrElse selectedId <= 0 Then Return
+        Try
+            If ConnectionRecovery.Pending() IsNot Nothing OrElse ScanRejectionHold.Pending() IsNot Nothing Then
+                Throw New InvalidOperationException(
+                    "Concilia primero las operaciones SQL o rechazos pendientes de esta estación.")
+            End If
+            Dim pallet = PaSPackingData.ReadContainer(selectedId)
+            If pallet Is Nothing OrElse pallet.Status <> "CANCELLED" OrElse
+               pallet.PieceTotal <> 0 OrElse pallet.ClosedLevels <> 0 Then
+                Throw New InvalidOperationException(
+                    "Solo se puede corregir un pallet CANCELADO, vacío y sin niveles cerrados.")
+            End If
+            Dim catalog = PalletConfigurationData.GetParts()
+            Dim original = catalog.FirstOrDefault(Function(p) p.Id = pallet.PartId)
+            If original Is Nothing OrElse Not original.BusinessUnitId.HasValue Then
+                Throw New InvalidOperationException("No se encontró la unidad de negocio original.")
+            End If
+            Dim targets = catalog.Where(
+                Function(p) p.Id <> original.Id AndAlso p.Configured AndAlso
+                    p.BusinessUnitId.HasValue AndAlso
+                    p.BusinessUnitId.Value = original.BusinessUnitId.Value).
+                    OrderBy(Function(p) p.Number).ToList()
+            If targets.Count = 0 Then
+                Throw New InvalidOperationException("No hay otros modelos configurados de esta BU.")
+            End If
+
+            Using chooser As New Form With {
+                .Text = "Corregir modelo | " & pallet.Code,
+                .ClientSize = New Size(560, 200),
+                .FormBorderStyle = FormBorderStyle.FixedDialog,
+                .StartPosition = FormStartPosition.CenterParent,
+                .MaximizeBox = False, .MinimizeBox = False
+            }
+                Dim label As New Label With {
+                    .Text = "Modelo actual: " & original.Number &
+                            Environment.NewLine & "Selecciona el modelo correcto:",
+                    .Location = New Point(18, 17), .Size = New Size(515, 48)
+                }
+                Dim picker As New ComboBox With {
+                    .DropDownStyle = ComboBoxStyle.DropDownList,
+                    .Location = New Point(18, 76), .Size = New Size(515, 30),
+                    .DisplayMember = "DisplayName", .DataSource = targets
+                }
+                Dim accept As New Button With {
+                    .Text = "Solicitar autorización", .DialogResult = DialogResult.OK,
+                    .Location = New Point(310, 133), .Size = New Size(223, 37)
+                }
+                Dim cancel As New Button With {
+                    .Text = "Cancelar", .DialogResult = DialogResult.Cancel,
+                    .Location = New Point(175, 133), .Size = New Size(125, 37)
+                }
+                chooser.Controls.AddRange(New Control() {label, picker, accept, cancel})
+                chooser.AcceptButton = accept
+                chooser.CancelButton = cancel
+                If chooser.ShowDialog(Me) <> DialogResult.OK Then Return
+                Dim target = TryCast(picker.SelectedItem, PaSPart)
+                If target Is Nothing Then Return
+                Using approval As New PalletActionAuthorizationForm(
+                    pallet, "CORRECT_EMPTY_MODEL", target.Id, target.Number)
+                    If approval.ShowDialog(Me) = DialogResult.OK Then RefreshHistory()
+                End Using
+            End Using
+        Catch ex As Exception
+            MessageBox.Show(ex.Message, "Corrección de modelo bloqueada",
                             MessageBoxButtons.OK, MessageBoxIcon.Warning)
         End Try
     End Sub

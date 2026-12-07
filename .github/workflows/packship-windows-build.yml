@@ -23,7 +23,7 @@ jobs:
       - name: Generate nonfunctional CI-only data access stub
         shell: pwsh
         run: |
-          @'
+          $stub = @'
           Imports Microsoft.Data.SqlClient
 
           Public Class BusinessUnit
@@ -56,7 +56,8 @@ jobs:
                   Throw New InvalidOperationException("CI stub: no authentication.")
               End Function
           End Class
-          '@ | Set-Content -Path PackAndShip/PackAndShipData.vb -Encoding utf8
+          '@
+          Set-Content -Path PackAndShip/PackAndShipData.vb -Value $stub -Encoding utf8
       - name: Restore
         run: dotnet restore PackAndShip/PackAndShip.vbproj
       - name: Build WinForms

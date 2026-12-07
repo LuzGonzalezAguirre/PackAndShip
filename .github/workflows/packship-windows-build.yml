@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "PackAndShip/**"
+      - "tests/**"
       - "sql/**"
       - ".github/workflows/packship-windows-build.yml"
 
@@ -62,3 +63,5 @@ jobs:
         run: dotnet restore PackAndShip/PackAndShip.vbproj
       - name: Build WinForms
         run: dotnet build PackAndShip/PackAndShip.vbproj -c Release --no-restore
+      - name: Run phase 3 validation regressions (no CCS)
+        run: dotnet run --project tests/PackAndShip.Regression/PackAndShip.Regression.vbproj -c Release

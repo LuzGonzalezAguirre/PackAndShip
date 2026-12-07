@@ -16,6 +16,7 @@ Public Partial Class PalletScannerView
     Private selectedConfiguration As PalletConfiguration
     Private selectedRule As ScanRuleRecord
     Private selectedFields As New List(Of ScanFieldRecord)()
+    Private modelReadinessProblem As String = "Selecciona un modelo."
     Private palletFormat As PalletIdSettings
     Private autoConfirmVisible As Boolean
     Private autoScanBusy As Boolean
@@ -488,6 +489,7 @@ Public Partial Class PalletScannerView
             selectedConfiguration = Nothing
             selectedRule = Nothing
             selectedFields.Clear()
+            modelReadinessProblem = "Selecciona un modelo."
             activePartTitle.Text = "Selecciona un número de parte"
             buildState.Text = "Esperando contenedor y modelo"
             ShowConfiguredPalletMetrics()
@@ -567,46 +569,68 @@ Public Partial Class PalletScannerView
         End Try
     End Sub
 
+    ' A model is eligible only when its current CCS configuration and exact
+    ' supported scan-field layout are valid. Always reload before NEW open.
+    Private Function RefreshSelectedModelReadiness(part As PaSPart) As String
+        selectedConfiguration = Nothing
+        selectedRule = Nothing
+        selectedFields.Clear()
+        If part Is Nothing Then
+            modelReadinessProblem = "Selecciona un modelo."
+            Return modelReadinessProblem
+        End If
+        selectedConfiguration = PalletConfigurationData.GetConfiguration(part.Id)
+        Dim matching = ScanRulesData.ReadRules().Where(
+            Function(r) r.PartId = part.Id AndAlso
+                        r.CustomerId = SessionContext.BusinessUnitId AndAlso
+                        r.IsActive).ToList()
+        If matching.Count > 1 Then
+            modelReadinessProblem = "Hay varias reglas activas para este modelo. Configura solo una."
+            Return modelReadinessProblem
+        End If
+        selectedRule = matching.FirstOrDefault()
+        If selectedRule IsNot Nothing Then
+            selectedFields = ScanRulesData.ReadFields(selectedRule.Id)
+        End If
+        modelReadinessProblem = PalletReadinessValidator.GetProblem(
+            part, selectedConfiguration, selectedRule, selectedFields,
+            SessionContext.BusinessUnitId)
+        Return modelReadinessProblem
+    End Function
+
     Private Sub PartChanged(sender As Object, e As EventArgs)
         activeContainer = Nothing
         ResetVerification()
         selectedConfiguration = Nothing
-        ShowConfiguredPalletMetrics()
         selectedRule = Nothing
         selectedFields.Clear()
+        modelReadinessProblem = "Selecciona un modelo."
+        ShowConfiguredPalletMetrics()
         Dim part = TryCast(partPicker.SelectedItem, PaSPart)
         If part Is Nothing Then
             ConfigureScanMode()
             UpdateScannerAvailability()
             Return
         End If
+        activePartTitle.Text = part.DisplayName
         Try
-            selectedConfiguration = PalletConfigurationData.GetConfiguration(part.Id)
-            selectedRule = ScanRulesData.ReadRules().FirstOrDefault(
-                Function(r) r.PartId = part.Id AndAlso
-                    r.CustomerId = SessionContext.BusinessUnitId AndAlso r.IsActive)
-            If selectedRule IsNot Nothing Then
-                selectedFields = ScanRulesData.ReadFields(selectedRule.Id)
-            End If
-            If selectedConfiguration Is Nothing OrElse Not selectedConfiguration.IsActive Then
-                activePartTitle.Text = part.DisplayName
-                buildState.Text = "Configuración de pallet inexistente o inactiva"
-                ShowConfiguredPalletMetrics()
-            Else
-                activePartTitle.Text = part.DisplayName
-                buildState.Text = "Contenedor: " & containerInput.Text.Trim().ToUpperInvariant() &
-                    "   |   " & selectedConfiguration.Levels.Count & " niveles configurados"
-                ShowConfiguredPalletMetrics()
-            End If
+            Dim problem = RefreshSelectedModelReadiness(part)
+            buildState.Text = If(problem <> "", "Modelo no listo: " & problem,
+                "Contenedor: " & containerInput.Text.Trim().ToUpperInvariant() &
+                " | " & selectedConfiguration.Levels.Count & " niveles configurados")
+            ShowConfiguredPalletMetrics()
             ruleSummary.Text = If(selectedRule Is Nothing,
-                "Regla de escaneo: Inactiva / no disponible", "Escaneos configurados: " & selectedRule.ScanCount &
-                Environment.NewLine & "Requiere coincidencia: " & If(selectedRule.RequiresMatch, "Yes", "No")) &
+                "Regla de escaneo: Inactiva / no disponible",
+                "Escaneos configurados: " & selectedRule.ScanCount &
+                Environment.NewLine & "Requiere coincidencia: " &
+                If(selectedRule.RequiresMatch, "Yes", "No")) &
                 Environment.NewLine & "Q-Wall PASS: Verificar al escanear" &
                 Environment.NewLine & "Prevención de duplicados: SQL UNIQUE(product_id)" &
                 Environment.NewLine & "Formato de contenedor: Configuración general"
         Catch ex As Exception
+            modelReadinessProblem = "No se pudo validar el modelo en CCS: " & ex.Message
             buildState.Text = "No se pudo leer la configuración."
-            ruleSummary.Text = ex.Message
+            ruleSummary.Text = modelReadinessProblem
         End Try
         firstQr.Clear()
         secondQr.Clear()
@@ -631,6 +655,7 @@ Public Partial Class PalletScannerView
         Dim part = TryCast(partPicker.SelectedItem, PaSPart)
         Dim validContainer = palletFormat IsNot Nothing AndAlso palletFormat.IsValid(containerInput.Text)
         verifyButton.Enabled = ccsAvailable AndAlso validContainer AndAlso part IsNot Nothing AndAlso
+                               String.IsNullOrEmpty(modelReadinessProblem) AndAlso
                                selectedConfiguration IsNot Nothing AndAlso selectedConfiguration.IsActive AndAlso
                                selectedRule IsNot Nothing AndAlso
                                (selectedRule.ScanCount = 1 OrElse selectedRule.ScanCount = 2)
@@ -639,11 +664,9 @@ Public Partial Class PalletScannerView
             scanStatus.Text = "Sin confirmación de CCS: escaneo bloqueado."
         ElseIf Not validContainer Then
             scanStatus.Text = "Ingresa un ID de contenedor conforme a Configuración general."
-        ElseIf selectedRule Is Nothing OrElse
-               (selectedRule.ScanCount <> 1 AndAlso selectedRule.ScanCount <> 2) Then
-            scanStatus.Text = "Se requiere una regla activa de uno o dos escaneos para esta parte."
-        ElseIf selectedConfiguration Is Nothing OrElse Not selectedConfiguration.IsActive Then
-            scanStatus.Text = "La configuración de pallet no existe o está inactiva."
+        ElseIf Not String.IsNullOrEmpty(modelReadinessProblem) Then
+            scanStatus.ForeColor = Color.DarkRed
+            scanStatus.Text = modelReadinessProblem
         Else
             scanStatus.Text = If(selectedRule.ScanCount = 1,
                 "Listo para escanear SSI; la serie del cliente se generará tras validar el formato.",
@@ -696,10 +719,12 @@ Public Partial Class PalletScannerView
         Dim part = TryCast(partPicker.SelectedItem, PaSPart)
         verifyButton.Enabled = canWrite AndAlso
             palletFormat IsNot Nothing AndAlso palletFormat.IsValid(containerInput.Text) AndAlso
-            part IsNot Nothing AndAlso selectedConfiguration IsNot Nothing AndAlso
+            part IsNot Nothing AndAlso String.IsNullOrEmpty(modelReadinessProblem) AndAlso
+            selectedConfiguration IsNot Nothing AndAlso
             selectedConfiguration.IsActive AndAlso selectedRule IsNot Nothing AndAlso
             (selectedRule.ScanCount = 1 OrElse selectedRule.ScanCount = 2)
         recordButton.Enabled = canWrite AndAlso openNow AndAlso current IsNot Nothing AndAlso
+            String.IsNullOrEmpty(modelReadinessProblem) AndAlso
             verifiedSsi <> "" AndAlso verifiedClient <> "" AndAlso
             firstQr.Text.Trim() = verifiedSsi AndAlso
             selectedRule IsNot Nothing AndAlso
@@ -798,16 +823,35 @@ Public Partial Class PalletScannerView
 
             Dim existing = PaSPackingData.FindContainer(code)
             If existing Is Nothing Then
-                If selectedConfiguration Is Nothing OrElse Not selectedConfiguration.IsActive Then
-                    Throw New InvalidOperationException("Se requiere una configuración de pallet activa.")
+                ' UI selection may have been loaded minutes before the operator
+                ' scanned the pallet. Validate current CCS values immediately.
+                Dim problem = RefreshSelectedModelReadiness(part)
+                If problem <> "" Then
+                    UpdateScannerAvailability()
+                    Throw New InvalidOperationException(
+                        "No se puede abrir " & code & " para " & part.Number & ": " & problem)
                 End If
-                ' Container scan + Enter is the operator's explicit open action.
-                ' No additional message box interrupts barcode scanning.
                 Dim createdId = PaSPackingData.OpenContainer(code, part.Id)
                 activeContainer = PaSPackingData.ReadContainer(createdId)
             Else
                 If existing.PartId <> part.Id Then
-                    Throw New InvalidOperationException("El contenedor pertenece a otro modelo.")
+                    Dim actual = parts.FirstOrDefault(Function(p) p.Id = existing.PartId)
+                    Dim actualNumber = If(actual Is Nothing,
+                        "ID " & existing.PartId, actual.Number)
+                    Throw New InvalidOperationException(
+                        "El pallet " & code & " está asociado al modelo " & actualNumber &
+                        ", no a " & part.Number & ". No se cambiará su modelo al escanearlo. " &
+                        "Si está cancelado y vacío, usa Historial > Corregir modelo vacío.")
+                End If
+                If existing.Status <> "OPEN" Then
+                    Throw New InvalidOperationException(PalletStatusMessages.ForExisting(
+                        code, existing.Status))
+                End If
+                Dim problem = RefreshSelectedModelReadiness(part)
+                If problem <> "" Then
+                    UpdateScannerAvailability()
+                    Throw New InvalidOperationException(
+                        "El pallet " & code & " está abierto, pero el modelo no está listo para escanear: " & problem)
                 End If
                 activeContainer = existing
             End If
@@ -1405,6 +1449,28 @@ Public Partial Class PalletScannerView
                 Return
             End If
             Dim selectedPart = TryCast(partPicker.SelectedItem, PaSPart)
+            Dim previousRule = selectedRule
+            Dim previousRuleId = If(previousRule Is Nothing, 0, previousRule.Id)
+            Dim previousRuleDate = If(previousRule Is Nothing, DateTime.MinValue,
+                                      previousRule.UpdatedAt)
+            Dim validationProblem = RefreshSelectedModelReadiness(selectedPart)
+            If validationProblem <> "" Then
+                ConfigureScanMode()
+                UpdateScannerAvailability()
+                scanStatus.ForeColor = Color.DarkRed
+                scanStatus.Text = "El modelo ya no está listo: " & validationProblem
+                Return
+            End If
+            If selectedRule.Id <> previousRuleId OrElse
+               selectedRule.UpdatedAt <> previousRuleDate Then
+                firstQr.Clear()
+                secondQr.Clear()
+                ConfigureScanMode()
+                UpdateScannerAvailability()
+                scanStatus.ForeColor = Color.DarkRed
+                scanStatus.Text = "La regla de escaneo cambió en CCS. Vuelve a escanear la pieza."
+                Return
+            End If
             Dim result = ScanFormatValidator.CheckScans(
                 firstQr.Text, secondQr.Text, selectedRule, selectedFields, selectedPart)
             If selectedRule IsNot Nothing AndAlso selectedRule.ScanCount = 1 Then

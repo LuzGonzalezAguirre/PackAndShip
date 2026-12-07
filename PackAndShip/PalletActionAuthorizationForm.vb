@@ -108,6 +108,11 @@ Public Partial Class PalletActionAuthorizationForm
     Private Sub RefreshApprovals()
         If requestId <= 0 OrElse completed Then Return
         Try
+            If PalletActionAuthorizationData.ConfirmCompleted(
+                requestId, containerId, actionKind, targetPartId) Then
+                CompleteConfirmed("AUTH_ACTION_CONFIRMED_AFTER_REFRESH")
+                Return
+            End If
             Dim rows = PalletActionAuthorizationData.ReadApprovals(requestId)
             approvalsGrid.DataSource = rows
             If approvalsGrid.Columns.Contains("DepartmentId") Then
@@ -186,6 +191,13 @@ Public Partial Class PalletActionAuthorizationForm
         End Try
     End Sub
 
+    Private Sub CompleteConfirmed(journalEvent As String)
+        StationRecoveryJournal.Record(journalEvent & "_" & actionKind, "", containerId)
+        completed = True
+        DialogResult = DialogResult.OK
+        Close()
+    End Sub
+
     Private Sub CompleteRequest(sender As Object, e As EventArgs)
         If Not completeButton.Enabled OrElse requestId <= 0 Then Return
         If MessageBox.Show(
@@ -203,15 +215,30 @@ Public Partial Class PalletActionAuthorizationForm
         Try
             ' SQL verifica las aprobaciones de nuevo, en la transacción final.
             PalletActionAuthorizationData.Complete(requestId, actionKind)
-            completed = True
-            DialogResult = DialogResult.OK
-            Close()
+            CompleteConfirmed("AUTH_ACTION_COMPLETED")
         Catch ex As Exception
-            MessageBox.Show(
-                "No se pudo confirmar la operación en CCS. Verifica el estado del pallet " &
-                "antes de volver a intentarlo." & Environment.NewLine & ex.Message,
-                "Operación no confirmada", MessageBoxButtons.OK, MessageBoxIcon.Error)
-            RefreshApprovals()
+            Try
+                If PalletActionAuthorizationData.ConfirmCompleted(
+                    requestId, containerId, actionKind, targetPartId) Then
+                    CompleteConfirmed("AUTH_ACTION_COMMIT_RECOVERED")
+                    Return
+                End If
+                ' Pending in CCS: the execution was not completed. This still
+                ' requires explicit action from the operator after rechecking.
+                MessageBox.Show(
+                    "CCS confirma que la solicitud sigue PENDIENTE. " &
+                    "No se ejecutará otra vez automáticamente." & Environment.NewLine & ex.Message,
+                    "Acción no completada", MessageBoxButtons.OK, MessageBoxIcon.Warning)
+                RefreshApprovals()
+            Catch checkError As Exception
+                completeButton.Enabled = False
+                MessageBox.Show(
+                    "No fue posible verificar si CCS completó la operación. " &
+                    "NO vuelvas a ejecutarla sin consultar la solicitud. " &
+                    "Usa Actualizar aprobaciones cuando CCS esté disponible." &
+                    Environment.NewLine & checkError.Message,
+                    "Resultado SQL desconocido", MessageBoxButtons.OK, MessageBoxIcon.Error)
+            End Try
         End Try
     End Sub
 End Class

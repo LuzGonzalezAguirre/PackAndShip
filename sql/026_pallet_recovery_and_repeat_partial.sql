@@ -259,6 +259,8 @@ BEGIN
                OR NOT EXISTS(SELECT 1 FROM dbo.ssi_PaS_PartialClosures
                              WHERE container_id=@container
                                AND actual_pieces=@actual AND required_pieces=@required)
+               OR NOT EXISTS(SELECT 1 FROM dbo.ssi_PaS_PackingAudit
+                             WHERE container_id=@container AND event_type='CLOSE_PARTIAL')
                 THROW 52639, 'Pallet partial close and piece counts do not match.', 1;
             IF EXISTS(
                 SELECT 1 FROM dbo.ssi_PaS_ContainerLevels l
@@ -267,7 +269,6 @@ BEGIN
                 WHERE l.container_id=@container AND (
                     x.packed>l.required_pieces OR
                     (l.status='CLOSED' AND x.packed<>l.required_pieces) OR
-                    (l.status='OPEN' AND x.packed=l.required_pieces) OR
                     l.status NOT IN('OPEN','CLOSED')
                 )
             ) THROW 52640, 'Level status or quantities are inconsistent.', 1;
@@ -278,11 +279,15 @@ BEGIN
             IF @@ROWCOUNT<>1 THROW 52641, 'Could not reopen partial pallet.', 1;
             INSERT dbo.ssi_PaS_PackingAudit(event_type,container_id,actor_user_id,reason)
             VALUES('REOPEN_PARTIAL',@container,@authorizer,
-                   CONCAT(@reason, N' | ', @actual, N'/', @required, N' | ',@code));
+                   LEFT(CONCAT(@reason, N' | ', @actual, N'/', @required, N' | ',@code),500));
         END
         ELSE IF @action='CORRECT_EMPTY_MODEL'
         BEGIN
             IF @status<>'CANCELLED' OR @actual<>0
+               OR EXISTS(SELECT 1 FROM dbo.ssi_PaS_ScanRejections
+                         WHERE container_id=@container)
+               OR EXISTS(SELECT 1 FROM dbo.ssi_PaS_ScanRejectionEvents
+                         WHERE container_id=@container)
                OR EXISTS(SELECT 1 FROM dbo.ssi_PaS_ContainerLevels
                          WHERE container_id=@container AND status<>'OPEN')
                OR EXISTS(SELECT 1 FROM dbo.ssi_PaS_PackingAudit
@@ -323,7 +328,7 @@ BEGIN
             IF @@ROWCOUNT<>@levels THROW 52648, 'Could not recreate levels.', 1;
             INSERT dbo.ssi_PaS_PackingAudit(event_type,container_id,actor_user_id,reason)
             VALUES('CORRECT_EMPTY_MODEL',@container,@authorizer,
-                   CONCAT(@reason,N' | ',@oldNumber,N' -> ',@newNumber));
+                   LEFT(CONCAT(@reason,N' | ',@oldNumber,N' -> ',@newNumber),500));
         END;
 
         UPDATE dbo.ssi_PaS_PalletActionRequests

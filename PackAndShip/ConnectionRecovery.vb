@@ -17,6 +17,8 @@ Public NotInheritable Class PendingPackingOperation
     Public Property ActorUserId As Integer
     Public Property CreatedUtc As DateTime = DateTime.UtcNow
     Public Property ReviewRequired As Boolean
+    ' Only an explicit SQL business rejection proves that this attempt was rolled back.
+    Public Property RejectedBySql As Boolean
     Public Property LastError As String = ""
 End Class
 
@@ -95,81 +97,47 @@ Public NotInheritable Class ConnectionRecovery
         End SyncLock
     End Sub
 
-    ' Reach CCS and determine whether the last operation committed.
-    ' When the SQL response was lost, first compare exact server state.
-    ' Only retry if there is proof that the operation is still absent.
+    Public Shared Sub MarkBusinessRejected(message As String)
+        SyncLock gate
+            Dim p = ReadPending()
+            If p Is Nothing Then Return
+            p.ReviewRequired = True
+            p.RejectedBySql = True
+            p.LastError = message
+            SavePending(p)
+        End SyncLock
+    End Sub
+
+    ' CCS is authoritative. Never replay a manufacturing write automatically after
+    ' an unknown acknowledgement: the piece could have moved, been removed, or
+    ' required fresh Q-Wall/physical confirmation. Reconcile read-only instead.
     Public Shared Function CheckAndRecover() As String
         SyncLock gate
             Dim p = ReadPending()
+            ' A successful connection must be established even with no pending intent.
             Using cn = PackAndShipData.CreateConnection()
                 If p Is Nothing Then Return "CONNECTED"
-                If p.ReviewRequired Then
-                    ' A business rejection never auto-replays. However, a dropped
-                    ' acknowledgement can leave an operation flagged REVIEW after
-                    ' the server actually committed it. Check for that exact
-                    ' server-side result before keeping the scanner blocked.
-                    Dim confirmed = IsPendingCommitted(p)
-                    If confirmed Then
-                        MarkDelivered()
-                        Return "RECOVERED: server already confirmed " & p.Kind
-                    End If
-                    Return "REVIEW REQUIRED: " & p.LastError
-                End If
+
                 Dim actual = PaSPackingData.ReadContainer(p.ContainerId)
                 If actual Is Nothing Then
-                    FlagReview("Original pallet is missing in CCS.")
-                    Return "REVIEW REQUIRED: pallet not found"
+                    FlagReview("El pallet original ya no existe en CCS.")
+                    Return "REVIEW REQUIRED: pallet missing"
                 End If
-                If p.Kind = "ADD_PIECE" Then
-                    Dim exists = actual.Pieces.Any(Function(x) x.LevelNumber = p.LevelNumber AndAlso
-                        String.Equals(x.SsiCode, p.Ssi, StringComparison.Ordinal) AndAlso
-                        String.Equals(x.ClientCode, p.Client, StringComparison.Ordinal))
-                    If Not exists Then
-                        If actual.Status <> "OPEN" Then
-                            FlagReview("Pallet is no longer OPEN.")
-                            Return "REVIEW REQUIRED: pallet not OPEN"
-                        End If
-                        Dim level = actual.Levels.FirstOrDefault(Function(x) x.LevelNumber = p.LevelNumber)
-                        If level Is Nothing OrElse level.Status <> "OPEN" Then
-                            FlagReview("Level is no longer OPEN.")
-                            Return "REVIEW REQUIRED: level not OPEN"
-                        End If
-                        ExecutePending(p, cn)
-                    End If
-                ElseIf p.Kind = "CLOSE_LEVEL" Then
-                    Dim level = actual.Levels.FirstOrDefault(Function(x) x.LevelNumber = p.LevelNumber)
-                    If level Is Nothing Then
-                        FlagReview("Level is missing in CCS.")
-                        Return "REVIEW REQUIRED: level missing"
-                    End If
-                    If level.Status <> "CLOSED" Then
-                        ExecutePending(p, cn)
-                    End If
-                ElseIf p.Kind = "CLOSE_PALLET" Then
-                    If actual.Status <> "CLOSED" Then ExecutePending(p, cn)
-                ElseIf p.Kind = "CANCEL_EMPTY" Then
-                    ' No authorizer credentials are saved. Check whether CCS
-                    ' committed cancellation; otherwise require fresh approval.
-                    If actual.Status = "OPEN" Then
-                        MarkDelivered()
-                        Return "NOT CANCELLED: pallet is still OPEN. Reauthorize cancellation."
-                    ElseIf actual.Status <> "CANCELLED" Then
-                        FlagReview("Cancellation has unexpected SQL status " & actual.Status)
-                        Return "REVIEW REQUIRED: cancellation status mismatch"
-                    End If
-                ElseIf p.Kind = "CLOSE_PARTIAL" Then
-                    ' Authorizer password is never written to disk. Do not replay
-                    ' a privileged operation without a fresh second approval.
-                    If actual.Status = "OPEN" Then
-                        MarkDelivered()
-                        Return "NOT CLOSED: partial pallet was not confirmed in SQL. Reauthorize closure."
-                    ElseIf actual.Status <> "PARTIAL" Then
-                        FlagReview("Partial closure has unexpected SQL status " & actual.Status)
-                        Return "REVIEW REQUIRED: unexpected partial closure status"
-                    End If
+
+                If IsPendingCommitted(p, actual) Then
+                    MarkDelivered()
+                    Return "RECOVERED: CCS confirmó " & p.Kind & " en " & actual.Code
                 End If
-                MarkDelivered()
-                Return "RECOVERED: " & p.Kind & " for " & actual.Code
+
+                If p.ReviewRequired Then
+                    Return "REVIEW REQUIRED: " & p.LastError
+                End If
+
+                ' Absence from the current view does not prove a failed write.
+                ' Never silently clear intent or use a different user's session.
+                FlagReview("CCS no confirma la operación " & p.Kind &
+                           ". No se repetirá automáticamente; solicita revisión.")
+                Return "REVIEW REQUIRED: operation not confirmed in CCS"
             End Using
         End SyncLock
     End Function
@@ -186,28 +154,40 @@ Public NotInheritable Class ConnectionRecovery
             End If
             If p.ReviewRequired Then
                 detail &= Environment.NewLine & "Review reason: " & p.LastError
+                If Not p.RejectedBySql Then
+                    detail &= Environment.NewLine &
+                        "La operación NO puede descartarse: no hay rechazo transaccional confirmado."
+                End If
             End If
             Return detail
         End SyncLock
     End Function
 
-    Private Shared Function IsPendingCommitted(p As PendingPackingOperation) As Boolean
-        Dim state = PaSPackingData.ReadContainer(p.ContainerId)
+    Private Shared Function IsPendingCommitted(p As PendingPackingOperation,
+                                               state As PaSPackedContainer) As Boolean
         If state Is Nothing Then Return False
+        ' Timestamps are server UTC and the intent is local UTC. A skewed clock
+        ' can cause a false negative (manual review), never an unsafe replay.
+        Dim oldest = p.CreatedUtc.AddMinutes(-5)
         Select Case p.Kind
             Case "ADD_PIECE"
                 Return state.Pieces.Any(Function(x) x.LevelNumber = p.LevelNumber AndAlso
+                    x.ScannedByUserId = p.ActorUserId AndAlso x.ScannedAt >= oldest AndAlso
                     String.Equals(x.SsiCode, p.Ssi, StringComparison.Ordinal) AndAlso
                     String.Equals(x.ClientCode, p.Client, StringComparison.Ordinal))
             Case "CLOSE_LEVEL"
                 Return state.Levels.Any(Function(x) x.LevelNumber = p.LevelNumber AndAlso
-                    x.Status = "CLOSED")
+                    x.Status = "CLOSED" AndAlso x.ClosedByUserId.HasValue AndAlso
+                    x.ClosedByUserId.Value = p.ActorUserId AndAlso x.ClosedAt.HasValue AndAlso
+                    x.ClosedAt.Value >= oldest)
             Case "CLOSE_PALLET"
-                Return state.Status = "CLOSED"
-            Case "CLOSE_PARTIAL"
-                Return state.Status = "PARTIAL"
-            Case "CANCEL_EMPTY"
-                Return state.Status = "CANCELLED"
+                Return state.Status = "CLOSED" AndAlso state.ClosedByUserId.HasValue AndAlso
+                    state.ClosedByUserId.Value = p.ActorUserId AndAlso state.ClosedAt.HasValue AndAlso
+                    state.ClosedAt.Value >= oldest
+            Case "CLOSE_PARTIAL", "CANCEL_EMPTY"
+                ' Legacy local intents lack the request ID that proves approval
+                ' completion; status alone does not identify this action.
+                Return False
         End Select
         Return False
     End Function
@@ -219,43 +199,23 @@ Public NotInheritable Class ConnectionRecovery
         SyncLock gate
             Dim p = ReadPending()
             If p Is Nothing Then Return
-            If Not p.ReviewRequired Then
+            If Not p.ReviewRequired OrElse Not p.RejectedBySql Then
                 Throw New InvalidOperationException(
-                    "Pending operation may still be valid. Reconcile it with CCS first.")
+                    "No se puede descartar una operación ambigua. Solo un rechazo SQL explícito permite liberarla.")
             End If
-            If IsPendingCommitted(p) Then
+            Using cn = PackAndShipData.CreateConnection()
+                Dim state = PaSPackingData.ReadContainer(p.ContainerId)
+                If state Is Nothing Then
+                    Throw New InvalidOperationException("El pallet ya no existe en CCS. Solicita revisión de TI.")
+                End If
+                If IsPendingCommitted(p, state) Then
+                    MarkDelivered()
+                    Return
+                End If
+                ' SQL reported a rolled-back business error; this is not a timeout.
                 MarkDelivered()
-                Return
-            End If
-            ' A stored procedure rejection is transactionally rolled back.
-            ' Requiring explicit acknowledgement prevents silent data loss.
-            MarkDelivered()
+            End Using
         End SyncLock
     End Sub
 
-    Private Shared Sub ExecutePending(p As PendingPackingOperation, cn As SqlConnection)
-        Dim proc As String
-        Select Case p.Kind
-            Case "ADD_PIECE"
-                proc = PaSDirectSql.AddPiece
-            Case "CLOSE_LEVEL"
-                proc = PaSDirectSql.CloseLevel
-            Case "CLOSE_PALLET"
-                proc = PaSDirectSql.CloseContainer
-            Case Else
-                Throw New InvalidOperationException("Unknown pending action.")
-        End Select
-        Using cmd As New SqlCommand(proc, cn)
-            cmd.Parameters.Add("@container_id", SqlDbType.Int).Value = p.ContainerId
-            cmd.Parameters.Add("@actor_user_id", SqlDbType.Int).Value = p.ActorUserId
-            If p.Kind <> "CLOSE_PALLET" Then
-                cmd.Parameters.Add("@level_number", SqlDbType.Int).Value = p.LevelNumber
-            End If
-            If p.Kind = "ADD_PIECE" Then
-                cmd.Parameters.Add("@ssi_full_code", SqlDbType.NVarChar, 200).Value = p.Ssi
-                cmd.Parameters.Add("@client_full_code", SqlDbType.NVarChar, 200).Value = p.Client
-            End If
-            cmd.ExecuteNonQuery()
-        End Using
-    End Sub
 End Class

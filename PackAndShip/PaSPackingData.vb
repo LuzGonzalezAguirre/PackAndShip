@@ -8,6 +8,7 @@ Public NotInheritable Class PaSPackedPiece
     Public Property ClientCode As String = ""
     Public Property LevelNumber As Integer
     Public Property ScannedAt As DateTime
+    Public Property ScannedByUserId As Integer
 End Class
 
 Public NotInheritable Class PaSPackedLevel
@@ -15,6 +16,8 @@ Public NotInheritable Class PaSPackedLevel
     Public Property RequiredPieces As Integer
     Public Property ScannedPieces As Integer
     Public Property Status As String = ""
+    Public Property ClosedByUserId As Integer?
+    Public Property ClosedAt As DateTime?
 End Class
 
 Public NotInheritable Class PaSPackedContainer
@@ -22,6 +25,8 @@ Public NotInheritable Class PaSPackedContainer
     Public Property Code As String = ""
     Public Property PartId As Integer
     Public Property Status As String = ""
+    Public Property ClosedByUserId As Integer?
+    Public Property ClosedAt As DateTime?
     Public Property Levels As New List(Of PaSPackedLevel)()
     Public Property Pieces As New List(Of PaSPackedPiece)()
     Public ReadOnly Property RequiredTotal As Integer
@@ -94,7 +99,7 @@ Public NotInheritable Class PaSPackingData
     Private Shared Function ReadContainer(id As Integer, cn As SqlConnection) As PaSPackedContainer
         Dim container As PaSPackedContainer = Nothing
         Using cmd As New SqlCommand(
-            "SELECT c.container_id,c.container_code,c.status,cfg.pn_id " &
+            "SELECT c.container_id,c.container_code,c.status,cfg.pn_id,c.closed_by_user_id,c.closed_at " &
             "FROM dbo.ssi_PaS_Containers c " &
             "INNER JOIN dbo.ssi_PaS_PalletConfigurations cfg ON cfg.configuration_id=c.configuration_id " &
             "WHERE c.container_id=@id", cn)
@@ -105,7 +110,11 @@ Public NotInheritable Class PaSPackingData
                         .Id = reader.GetInt32(0),
                         .Code = reader.GetString(1),
                         .Status = reader.GetString(2),
-                        .PartId = reader.GetInt32(3)
+                        .PartId = reader.GetInt32(3),
+                        .ClosedByUserId = If(reader.IsDBNull(4), CType(Nothing, Integer?),
+                                             reader.GetInt32(4)),
+                        .ClosedAt = If(reader.IsDBNull(5), CType(Nothing, DateTime?),
+                                       reader.GetDateTime(5))
                     }
                 End If
             End Using
@@ -113,11 +122,13 @@ Public NotInheritable Class PaSPackingData
         If container Is Nothing Then Return Nothing
 
         Using cmd As New SqlCommand(
-            "SELECT l.level_number,l.required_pieces,l.status,COUNT(p.container_piece_id) AS actual " &
+            "SELECT l.level_number,l.required_pieces,l.status,COUNT(p.container_piece_id) AS actual," &
+            "l.closed_by_user_id,l.closed_at " &
             "FROM dbo.ssi_PaS_ContainerLevels l " &
             "LEFT JOIN dbo.ssi_PaS_ContainerPieces p ON p.container_level_id=l.container_level_id " &
             "WHERE l.container_id=@id " &
-            "GROUP BY l.level_number,l.required_pieces,l.status ORDER BY l.level_number", cn)
+            "GROUP BY l.level_number,l.required_pieces,l.status,l.closed_by_user_id,l.closed_at " &
+            "ORDER BY l.level_number", cn)
             cmd.Parameters.Add("@id", SqlDbType.Int).Value = id
             Using reader = cmd.ExecuteReader()
                 While reader.Read()
@@ -125,13 +136,17 @@ Public NotInheritable Class PaSPackingData
                         .LevelNumber = reader.GetInt32(0),
                         .RequiredPieces = reader.GetInt32(1),
                         .Status = reader.GetString(2),
-                        .ScannedPieces = reader.GetInt32(3)
+                        .ScannedPieces = reader.GetInt32(3),
+                        .ClosedByUserId = If(reader.IsDBNull(4), CType(Nothing, Integer?),
+                                             reader.GetInt32(4)),
+                        .ClosedAt = If(reader.IsDBNull(5), CType(Nothing, DateTime?),
+                                       reader.GetDateTime(5))
                     })
                 End While
             End Using
         End Using
         Using cmd As New SqlCommand(
-            "SELECT p.product_id,l.level_number,q.frameSN,q.fpcaSN,p.scanned_at " &
+            "SELECT p.product_id,l.level_number,q.frameSN,q.fpcaSN,p.scanned_at,p.scanned_by_user_id " &
             "FROM dbo.ssi_PaS_ContainerPieces p " &
             "INNER JOIN dbo.ssi_PaS_ContainerLevels l ON l.container_level_id=p.container_level_id " &
             "INNER JOIN dbo.ssi_Products q ON q.product_id=p.product_id " &
@@ -144,7 +159,8 @@ Public NotInheritable Class PaSPackingData
                         .LevelNumber = reader.GetInt32(1),
                         .SsiCode = reader.GetString(2),
                         .ClientCode = reader.GetString(3),
-                        .ScannedAt = reader.GetDateTime(4)
+                        .ScannedAt = reader.GetDateTime(4),
+                        .ScannedByUserId = reader.GetInt32(5)
                     })
                 End While
             End Using

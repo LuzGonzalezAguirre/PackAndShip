@@ -48,7 +48,7 @@ Public Class Form1
         ' La conciliación SQL sigue disponible al pulsar el estado de conexión,
         ' pero desaparece del menú normal de Acciones de pallet.
         AddHandler connectionLabel.Click, Sub()
-            If SessionContext.UserId > 0 AndAlso scannerView.HasPendingSqlAction Then
+            If SessionContext.UserId > 0 Then
                 scannerView.RequestPendingSqlReview()
             End If
         End Sub
@@ -88,6 +88,7 @@ Public Class Form1
             Return
         End If
         SetAuthenticatedLayout()
+        scannerView.SetCcsAvailability(False)
         scannerView.LoadStation()
         connectionFailed = False
         connectionChecked = False
@@ -131,30 +132,36 @@ Public Class Form1
             connectionChecked = True
             connectionFailed = False
             failureCount = 0
-            connectionLabel.ForeColor = If(result.StartsWith("REVIEW REQUIRED"),
-                                           Color.DarkRed, Color.DarkGreen)
-            connectionLabel.Text = "CCS: CONECTADO | " & result
 
-            Try
-                If result.StartsWith("RECOVERED") OrElse result.StartsWith("NOT CLOSED") OrElse
-                   result.StartsWith("NOT CANCELLED") Then
-                    scannerView.AfterRecovery(result)
-                ElseIf result = "CONNECTED" AndAlso restored Then
-                    scannerView.AfterRecovery()
-                End If
-            Catch refreshError As Exception
-                ' Si falla la actualización visual, no debe terminar el turno.
+            If result.StartsWith("REVIEW REQUIRED", StringComparison.OrdinalIgnoreCase) Then
+                scannerView.SetCcsAvailability(False)
                 connectionLabel.ForeColor = Color.DarkRed
-                connectionLabel.Text = "CCS: conectado; se requiere actualizar el pallet."
-                System.Diagnostics.Debug.WriteLine(
-                    "[PackAndShip] Error al actualizar tras reconexión: " & refreshError.ToString())
-            End Try
+                connectionLabel.Text = "CCS: CONECTADO | " & result &
+                                       " | Presiona aquí para revisar"
+            Else
+                If result.StartsWith("RECOVERED", StringComparison.OrdinalIgnoreCase) Then
+                    scannerView.AfterRecovery(result)
+                    StationRecoveryJournal.Record("SQL_INTENT_CONFIRMED", "", 0)
+                End If
+                ' Re-read the current pallet from CCS on every successful poll,
+                ' including cases with NO pending write intent (remote corrections).
+                Dim stationResult = scannerView.SynchronizeStationWithCcs()
+                Dim ready = stationResult.StartsWith("SYNC_OK", StringComparison.OrdinalIgnoreCase)
+                scannerView.SetCcsAvailability(ready)
+                connectionLabel.ForeColor = If(ready, Color.DarkGreen, Color.DarkRed)
+                connectionLabel.Text = If(ready, "CCS: CONECTADO | ", "CCS: BLOQUEADO | ") &
+                                       stationResult
+                If restored AndAlso ready Then
+                    StationRecoveryJournal.Record("CCS_RECONNECTED", "", 0)
+                End If
+            End If
 
             ' No interrumpir al operador con cuadros de diálogo tras un corte breve.
             connectionTimer.Interval = 30000
 
         Catch ex As Exception
             If IsDisposed OrElse Disposing Then Return
+            scannerView.SetCcsAvailability(False)
             System.Diagnostics.Debug.WriteLine(
                 "[PackAndShip] Comprobación CCS fallida; la aplicación sigue abierta: " &
                 ex.ToString())
@@ -177,7 +184,7 @@ Public Class Form1
                 connectionFailed = False
                 failureCount = 0
                 connectionLabel.ForeColor = Color.DarkRed
-                connectionLabel.Text = "CCS: se requiere revisar la última operación SQL."
+                connectionLabel.Text = "CCS: revisar última operación SQL. Presiona aquí."
                 connectionTimer.Interval = 30000
             Else
                 ' Error transitorio, permiso de red o servidor no disponible.

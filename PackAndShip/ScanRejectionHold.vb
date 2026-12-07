@@ -7,6 +7,8 @@ Imports System.Text.Json
 Public NotInheritable Class UnregisteredScanRejection
     Public Property EventToken As Guid = Guid.NewGuid()
     Public Property ContainerId As Integer
+    ' Persist the originating operator; a later Windows session may differ.
+    Public Property ActorUserId As Integer
     Public Property RejectionType As String = ""
     Public Property SsiCode As String = ""
     Public Property ClientCode As String = ""

@@ -53,6 +53,19 @@ Public NotInheritable Class RejectionAuthorizationData
         Return Pending(containerId)
     End Function
 
+    Public Shared Function HasRegisteredEvent(containerId As Integer,
+                                              eventToken As Guid) As Boolean
+        Using cn = PackAndShipData.CreateConnection()
+            Using cmd As New SqlCommand(
+                "SELECT COUNT_BIG(*) FROM dbo.ssi_PaS_ScanRejectionEvents " &
+                "WHERE container_id=@container AND event_token=@event", cn)
+                cmd.Parameters.Add("@container", SqlDbType.Int).Value = containerId
+                cmd.Parameters.Add("@event", SqlDbType.UniqueIdentifier).Value = eventToken
+                Return Convert.ToInt64(cmd.ExecuteScalar()) = 1L
+            End Using
+        End Using
+    End Function
+
     Public Shared Function RequiredApprovals(rejectionId As Long) As DataTable
         Const sql As String =
             "SELECT d.department_id AS DepartmentId,d.department_name AS Departamento," &

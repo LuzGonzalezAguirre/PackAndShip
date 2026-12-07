@@ -1,0 +1,23 @@
+name: PackAndShip Windows build
+
+on:
+  pull_request:
+    paths:
+      - "PackAndShip/**"
+      - "sql/**"
+      - ".github/workflows/packship-windows-build.yml"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+      - name: Install .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Restore
+        run: dotnet restore PackAndShip/PackAndShip.vbproj
+      - name: Build WinForms
+        run: dotnet build PackAndShip/PackAndShip.vbproj -c Release --no-restore

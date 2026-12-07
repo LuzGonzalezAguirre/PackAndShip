@@ -262,7 +262,7 @@ Public Class PalletHistoryForm
                 .StartPosition = FormStartPosition.CenterParent,
                 .MaximizeBox = False, .MinimizeBox = False
             }
-                Dim label As New Label With {
+                Dim modelLabel As New Label With {
                     .Text = "Modelo actual: " & original.Number &
                             Environment.NewLine & "Selecciona el modelo correcto:",
                     .Location = New Point(18, 17), .Size = New Size(515, 48)
@@ -280,7 +280,7 @@ Public Class PalletHistoryForm
                     .Text = "Cancelar", .DialogResult = DialogResult.Cancel,
                     .Location = New Point(175, 133), .Size = New Size(125, 37)
                 }
-                chooser.Controls.AddRange(New Control() {label, picker, accept, cancel})
+                chooser.Controls.AddRange(New Control() {modelLabel, picker, accept, cancel})
                 chooser.AcceptButton = accept
                 chooser.CancelButton = cancel
                 If chooser.ShowDialog(Me) <> DialogResult.OK Then Return

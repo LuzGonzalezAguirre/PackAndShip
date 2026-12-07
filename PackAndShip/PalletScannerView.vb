@@ -138,15 +138,16 @@ Public Partial Class PalletScannerView
             Return "REVIEW REQUIRED: pallet OPEN pertenece a otro cliente/modelo"
         End If
 
-        If lockedCode = "" Then
-            StationSettings.LockPallet(server.Code)
-            StationRecoveryJournal.Record("LOCK_RESTORED", server.Code, server.Id)
-        End If
         If activeContainer IsNot Nothing AndAlso activeContainer.Id <> server.Id Then
             SetCcsAvailability(False)
             Return "REVIEW REQUIRED: pallet local y bloqueo CCS diferentes"
         End If
-        Dim changed = Not SameServerState(activeContainer, server)
+        If lockedCode = "" Then
+            StationSettings.LockPallet(server.Code)
+            StationRecoveryJournal.Record("LOCK_RESTORED", server.Code, server.Id)
+        End If
+        Dim changed = Not SameServerState(activeContainer, server) OrElse
+                      Not Object.ReferenceEquals(partPicker.SelectedItem, part)
         If changed Then
             ResetVerification()
             firstQr.Clear()
@@ -347,6 +348,11 @@ Public Partial Class PalletScannerView
 
     ' La liberacion siempre se comprueba en CCS, nunca solo en memoria local.
     Private Function RejectionAllowsScan() As Boolean
+        If Not ccsAvailable Then
+            scanStatus.ForeColor = Color.DarkRed
+            scanStatus.Text = "Escaneo detenido hasta confirmar conexión con CCS."
+            Return False
+        End If
         If rejectionStorageFailed Then
             scanStatus.ForeColor = Color.DarkRed
             scanStatus.Text = "ESTACIÓN DETENIDA: no se pudo registrar el rechazo local. Solicita TI."
@@ -543,7 +549,14 @@ Public Partial Class PalletScannerView
                     scanStatus.Text = "Se recuperó el pallet bloqueado " & lockedCode &
                                       ". Termina o autoriza el cierre parcial antes de cambiar."
                 Else
-                    StationSettings.UnlockPallet(lockedCode)
+                    If ConnectionRecovery.Pending() Is Nothing AndAlso
+                       ScanRejectionHold.Pending() Is Nothing Then
+                        StationSettings.UnlockPallet(lockedCode)
+                    Else
+                        Throw New InvalidOperationException(
+                            "El pallet terminó, pero hay operaciones locales sin conciliar. " &
+                            "Se conserva el bloqueo de estación.")
+                    End If
                 End If
             End If
             containerInput.Focus()
@@ -817,7 +830,9 @@ Public Partial Class PalletScannerView
         ResetVerification()
         If activeContainer IsNot Nothing Then
             RefreshContainer()
-            If activeContainer.Status <> "OPEN" Then
+            If activeContainer.Status <> "OPEN" AndAlso
+               ConnectionRecovery.Pending() Is Nothing AndAlso
+               ScanRejectionHold.Pending() Is Nothing Then
                 ResetAfterPalletClosed(activeContainer.Code)
             End If
         End If

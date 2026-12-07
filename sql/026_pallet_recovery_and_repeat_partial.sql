@@ -7,6 +7,7 @@ GO
 
 BEGIN TRY
     BEGIN TRANSACTION;
+    DECLARE @ddl NVARCHAR(MAX);
 
     IF OBJECT_ID(N'dbo.ssi_PaS_PartialClosures', N'U') IS NULL
        OR OBJECT_ID(N'dbo.ssi_PaS_EmptyPalletCancellations', N'U') IS NULL
@@ -29,15 +30,16 @@ BEGIN TRY
         IF @partialPk IS NULL THROW 52602, 'PartialClosures PK not found.', 1;
         ALTER TABLE dbo.ssi_PaS_PartialClosures
             ADD partial_closure_id BIGINT IDENTITY(1,1) NOT NULL;
-        EXEC(N'ALTER TABLE dbo.ssi_PaS_PartialClosures DROP CONSTRAINT ' + QUOTENAME(@partialPk));
-        ALTER TABLE dbo.ssi_PaS_PartialClosures
-            ADD CONSTRAINT PK_ssi_PaS_PartialClosures_History PRIMARY KEY (partial_closure_id);
+        SET @ddl = N'ALTER TABLE dbo.ssi_PaS_PartialClosures DROP CONSTRAINT ' + QUOTENAME(@partialPk) + N';';
+        EXEC sys.sp_executesql @ddl;
+        EXEC sys.sp_executesql
+            N'ALTER TABLE dbo.ssi_PaS_PartialClosures ADD CONSTRAINT PK_ssi_PaS_PartialClosures_History PRIMARY KEY (partial_closure_id);';
     END;
     IF NOT EXISTS (SELECT 1 FROM sys.indexes
                    WHERE object_id=OBJECT_ID(N'dbo.ssi_PaS_PartialClosures')
                      AND name=N'IX_ssi_PaS_PartialClosures_History')
-        CREATE INDEX IX_ssi_PaS_PartialClosures_History
-            ON dbo.ssi_PaS_PartialClosures(container_id, authorized_at DESC, partial_closure_id DESC);
+        EXEC sys.sp_executesql
+            N'CREATE INDEX IX_ssi_PaS_PartialClosures_History ON dbo.ssi_PaS_PartialClosures(container_id, authorized_at DESC, partial_closure_id DESC);';
 
     -- A corrected empty pallet may legitimately be cancelled again later.
     IF COL_LENGTH(N'dbo.ssi_PaS_EmptyPalletCancellations', N'cancellation_id') IS NULL
@@ -53,22 +55,22 @@ BEGIN TRY
         IF @cancelPk IS NULL THROW 52604, 'EmptyPalletCancellations PK not found.', 1;
         ALTER TABLE dbo.ssi_PaS_EmptyPalletCancellations
             ADD cancellation_id BIGINT IDENTITY(1,1) NOT NULL;
-        EXEC(N'ALTER TABLE dbo.ssi_PaS_EmptyPalletCancellations DROP CONSTRAINT ' + QUOTENAME(@cancelPk));
-        ALTER TABLE dbo.ssi_PaS_EmptyPalletCancellations
-            ADD CONSTRAINT PK_ssi_PaS_EmptyPalletCancellations_History PRIMARY KEY (cancellation_id);
+        SET @ddl = N'ALTER TABLE dbo.ssi_PaS_EmptyPalletCancellations DROP CONSTRAINT ' + QUOTENAME(@cancelPk) + N';';
+        EXEC sys.sp_executesql @ddl;
+        EXEC sys.sp_executesql
+            N'ALTER TABLE dbo.ssi_PaS_EmptyPalletCancellations ADD CONSTRAINT PK_ssi_PaS_EmptyPalletCancellations_History PRIMARY KEY (cancellation_id);';
     END;
     IF NOT EXISTS (SELECT 1 FROM sys.indexes
                    WHERE object_id=OBJECT_ID(N'dbo.ssi_PaS_EmptyPalletCancellations')
                      AND name=N'IX_ssi_PaS_EmptyPalletCancellations_History')
-        CREATE INDEX IX_ssi_PaS_EmptyPalletCancellations_History
-            ON dbo.ssi_PaS_EmptyPalletCancellations(container_id, cancelled_at DESC, cancellation_id DESC);
+        EXEC sys.sp_executesql
+            N'CREATE INDEX IX_ssi_PaS_EmptyPalletCancellations_History ON dbo.ssi_PaS_EmptyPalletCancellations(container_id, cancelled_at DESC, cancellation_id DESC);';
 
     IF COL_LENGTH(N'dbo.ssi_PaS_PalletActionRequests', N'target_pn_id') IS NULL
     BEGIN
         ALTER TABLE dbo.ssi_PaS_PalletActionRequests ADD target_pn_id INT NULL;
-        ALTER TABLE dbo.ssi_PaS_PalletActionRequests
-            ADD CONSTRAINT FK_ssi_PaS_Action_TargetPart
-                FOREIGN KEY (target_pn_id) REFERENCES dbo.ssi_PartNumbers(pn_id);
+        EXEC sys.sp_executesql
+            N'ALTER TABLE dbo.ssi_PaS_PalletActionRequests ADD CONSTRAINT FK_ssi_PaS_Action_TargetPart FOREIGN KEY (target_pn_id) REFERENCES dbo.ssi_PartNumbers(pn_id);';
     END;
 
     -- Extend the existing CHECK (originally created inline with a generated name).
@@ -79,7 +81,8 @@ BEGIN TRY
       AND definition LIKE '%CLOSE_PARTIAL%'
       AND definition LIKE '%CANCEL_EMPTY%';
     IF @checkCount <> 1 THROW 52605, 'Expected exactly one action-type CHECK constraint.', 1;
-    EXEC(N'ALTER TABLE dbo.ssi_PaS_PalletActionRequests DROP CONSTRAINT ' + QUOTENAME(@actionCheck));
+    SET @ddl = N'ALTER TABLE dbo.ssi_PaS_PalletActionRequests DROP CONSTRAINT ' + QUOTENAME(@actionCheck) + N';';
+    EXEC sys.sp_executesql @ddl;
     ALTER TABLE dbo.ssi_PaS_PalletActionRequests
         ADD CONSTRAINT CK_ssi_PaS_ActionRequests_Type
             CHECK (action_type IN ('CLOSE_PARTIAL','CANCEL_EMPTY',

@@ -21,6 +21,8 @@ Public Partial Class PalletScannerView
     Private autoScanBusy As Boolean
     Private autoOpenBusy As Boolean
     Private rejectionStorageFailed As Boolean
+    ' Fail closed until CCS has been contacted and the station reconciled.
+    Private ccsAvailable As Boolean
 
     ' Copia visual de las piezas confirmadas en CCS. Nunca modifica el pallet.
     Private scanTable As New System.Data.DataTable()
@@ -55,6 +57,111 @@ Public Partial Class PalletScannerView
     ' Esta etiqueta es informativa y no debe ejecutar operaciones SQL.
     Private Sub lblPalletPiecesCaption_Click(sender As Object, e As EventArgs) Handles lblPalletPiecesCaption.Click
     End Sub
+
+    Public Sub SetCcsAvailability(available As Boolean)
+        If ccsAvailable = available Then Return
+        ccsAvailable = available
+        If Not available Then
+            ResetVerification()
+            scanStatus.ForeColor = Color.DarkRed
+            scanStatus.Text = "Sin confirmación de CCS: escaneo y cierre bloqueados."
+        End If
+        UpdatePackingButtons()
+    End Sub
+
+    Private Shared Function SameServerState(a As PaSPackedContainer,
+                                            b As PaSPackedContainer) As Boolean
+        If a Is Nothing OrElse b Is Nothing Then Return False
+        If a.Id <> b.Id OrElse a.PartId <> b.PartId OrElse a.Status <> b.Status OrElse
+           a.PieceTotal <> b.PieceTotal OrElse a.RequiredTotal <> b.RequiredTotal OrElse
+           a.Levels.Count <> b.Levels.Count OrElse a.Pieces.Count <> b.Pieces.Count Then Return False
+        For Each level In a.Levels
+            Dim current = b.Levels.FirstOrDefault(Function(x) x.LevelNumber = level.LevelNumber)
+            If current Is Nothing OrElse current.Status <> level.Status OrElse
+               current.ScannedPieces <> level.ScannedPieces OrElse
+               current.RequiredPieces <> level.RequiredPieces Then Return False
+        Next
+        Return a.Pieces.All(Function(p) b.Pieces.Any(
+            Function(x) x.ProductId = p.ProductId AndAlso x.LevelNumber = p.LevelNumber))
+    End Function
+
+    ' Only called on UI thread after an actual successful CCS connection.
+    ' Never release local locks if a durable write or rejection is still pending.
+    Public Function SynchronizeStationWithCcs() As String
+        If ConnectionRecovery.Pending() IsNot Nothing Then
+            Return "REVIEW REQUIRED: operación SQL pendiente"
+        End If
+        If ScanRejectionHold.Pending() IsNot Nothing Then
+            Return "REVIEW REQUIRED: rechazo local sin conciliar"
+        End If
+        Dim lockedCode = StationSettings.ReadLockedPallet()
+        Dim server As PaSPackedContainer = Nothing
+        If lockedCode <> "" Then
+            server = PaSPackingData.FindContainer(lockedCode)
+        ElseIf activeContainer IsNot Nothing Then
+            server = PaSPackingData.ReadContainer(activeContainer.Id)
+        End If
+
+        If server Is Nothing Then
+            If lockedCode <> "" Then
+                StationSettings.UnlockPallet(lockedCode)
+                StationRecoveryJournal.Record("LOCK_RELEASED_MISSING", lockedCode, 0)
+            End If
+            If activeContainer IsNot Nothing Then
+                ResetAfterPalletClosed(activeContainer.Code)
+            Else
+                UpdateScannerAvailability()
+            End If
+            Return If(lockedCode = "", "SYNC_OK: sin pallet activo",
+                      "SYNC_OK: pallet eliminado en CCS; bloqueo local liberado")
+        End If
+
+        If server.Status <> "OPEN" Then
+            If lockedCode <> "" Then
+                StationSettings.UnlockPallet(lockedCode)
+                StationRecoveryJournal.Record("LOCK_RELEASED_TERMINAL", server.Code, server.Id)
+            End If
+            If activeContainer IsNot Nothing AndAlso
+               String.Equals(activeContainer.Code, server.Code,
+                             StringComparison.OrdinalIgnoreCase) Then
+                ResetAfterPalletClosed(server.Code)
+            Else
+                activeContainer = Nothing
+                UpdateScannerAvailability()
+            End If
+            Return "SYNC_OK: " & server.Code & " está " & EstadoPalletVisible(server.Status)
+        End If
+
+        Dim part = parts.FirstOrDefault(Function(x) x.Id = server.PartId)
+        If part Is Nothing Then
+            SetCcsAvailability(False)
+            Return "REVIEW REQUIRED: pallet OPEN pertenece a otro cliente/modelo"
+        End If
+
+        If lockedCode = "" Then
+            StationSettings.LockPallet(server.Code)
+            StationRecoveryJournal.Record("LOCK_RESTORED", server.Code, server.Id)
+        End If
+        If activeContainer IsNot Nothing AndAlso activeContainer.Id <> server.Id Then
+            SetCcsAvailability(False)
+            Return "REVIEW REQUIRED: pallet local y bloqueo CCS diferentes"
+        End If
+        Dim changed = Not SameServerState(activeContainer, server)
+        If changed Then
+            ResetVerification()
+            firstQr.Clear()
+            secondQr.Clear()
+            If Not Object.ReferenceEquals(partPicker.SelectedItem, part) Then
+                partPicker.SelectedItem = part
+            End If
+            activeContainer = server
+            containerInput.Text = server.Code
+            RefreshContainer()
+            StationRecoveryJournal.Record("PALLET_RESYNCHRONIZED", server.Code, server.Id)
+        End If
+        Return If(changed, "SYNC_OK: pallet " & server.Code & " actualizado desde CCS",
+                  "SYNC_OK: pallet " & server.Code & " confirmado")
+    End Function
 
     Public ReadOnly Property CanClosePartial As Boolean
         Get
@@ -449,11 +556,14 @@ Public Partial Class PalletScannerView
     Private Sub UpdateScannerAvailability()
         Dim part = TryCast(partPicker.SelectedItem, PaSPart)
         Dim validContainer = palletFormat IsNot Nothing AndAlso palletFormat.IsValid(containerInput.Text)
-        verifyButton.Enabled = validContainer AndAlso part IsNot Nothing AndAlso
+        verifyButton.Enabled = ccsAvailable AndAlso validContainer AndAlso part IsNot Nothing AndAlso
                                selectedConfiguration IsNot Nothing AndAlso selectedConfiguration.IsActive AndAlso
                                selectedRule IsNot Nothing AndAlso
                                (selectedRule.ScanCount = 1 OrElse selectedRule.ScanCount = 2)
-        If Not validContainer Then
+        If Not ccsAvailable Then
+            scanStatus.ForeColor = Color.DarkRed
+            scanStatus.Text = "Sin confirmación de CCS: escaneo bloqueado."
+        ElseIf Not validContainer Then
             scanStatus.Text = "Ingresa un ID de contenedor conforme a Configuración general."
         ElseIf selectedRule Is Nothing OrElse
                (selectedRule.ScanCount <> 1 AndAlso selectedRule.ScanCount <> 2) Then
@@ -491,40 +601,45 @@ Public Partial Class PalletScannerView
         Dim current As PaSPackedLevel = Nothing
         If openNow Then current = activeContainer.CurrentLevel
         Dim pendingOp = ConnectionRecovery.Pending()
-        Dim pending = pendingOp IsNot Nothing
+        Dim pendingRejection = ScanRejectionHold.Pending() IsNot Nothing
+        Dim pending = pendingOp IsNot Nothing OrElse pendingRejection OrElse rejectionStorageFailed
+        Dim canWrite = ccsAvailable AndAlso Not pending
         pendingButton.Enabled = pending
         If pending Then
             scanStatus.ForeColor = Color.DarkRed
-            scanStatus.Text = "El empaque está bloqueado por una operación SQL pendiente: " &
-                pendingOp.Kind & " (ID de contenedor " & pendingOp.ContainerId & "). " &
-                "Usa Acciones de pallet > Revisar operación SQL pendiente."
+            If pendingOp IsNot Nothing Then
+                scanStatus.Text = "Operación SQL pendiente: " & pendingOp.Kind &
+                                  " (contenedor " & pendingOp.ContainerId & "). Revisa la conciliación."
+            Else
+                scanStatus.Text = "Rechazo local sin conciliar. No continuar el empaque."
+            End If
         End If
         Dim lockedCode = StationSettings.ReadLockedPallet()
         Dim locked = openNow OrElse lockedCode <> ""
         containerInput.ReadOnly = locked
         partPicker.Enabled = Not locked
-        openButton.Enabled = Not pending AndAlso Not openNow AndAlso lockedCode = ""
+        openButton.Enabled = canWrite AndAlso Not openNow AndAlso lockedCode = ""
         Dim part = TryCast(partPicker.SelectedItem, PaSPart)
-        verifyButton.Enabled = Not pending AndAlso
+        verifyButton.Enabled = canWrite AndAlso
             palletFormat IsNot Nothing AndAlso palletFormat.IsValid(containerInput.Text) AndAlso
             part IsNot Nothing AndAlso selectedConfiguration IsNot Nothing AndAlso
             selectedConfiguration.IsActive AndAlso selectedRule IsNot Nothing AndAlso
             (selectedRule.ScanCount = 1 OrElse selectedRule.ScanCount = 2)
-        recordButton.Enabled = Not pending AndAlso openNow AndAlso current IsNot Nothing AndAlso
+        recordButton.Enabled = canWrite AndAlso openNow AndAlso current IsNot Nothing AndAlso
             verifiedSsi <> "" AndAlso verifiedClient <> "" AndAlso
             firstQr.Text.Trim() = verifiedSsi AndAlso
             selectedRule IsNot Nothing AndAlso
             (selectedRule.ScanCount = 1 OrElse secondQr.Text.Trim() = verifiedClient)
-        levelButton.Enabled = Not pending AndAlso openNow AndAlso current IsNot Nothing AndAlso
+        levelButton.Enabled = canWrite AndAlso openNow AndAlso current IsNot Nothing AndAlso
             current.ScannedPieces = current.RequiredPieces
-        closePallet.Enabled = Not pending AndAlso openNow AndAlso current Is Nothing AndAlso
+        closePallet.Enabled = canWrite AndAlso openNow AndAlso current Is Nothing AndAlso
             activeContainer.Levels.Count > 0 AndAlso
             activeContainer.Levels.All(Function(l) l.Status = "CLOSED" AndAlso
                                       l.ScannedPieces = l.RequiredPieces)
-        partialButton.Enabled = Not pending AndAlso openNow AndAlso
+        partialButton.Enabled = canWrite AndAlso openNow AndAlso
             activeContainer.PieceTotal > 0 AndAlso
             activeContainer.PieceTotal < activeContainer.RequiredTotal
-        cancelEmptyButton.Enabled = Not pending AndAlso openNow AndAlso
+        cancelEmptyButton.Enabled = canWrite AndAlso openNow AndAlso
             activeContainer.PieceTotal = 0 AndAlso
             activeContainer.ClosedLevels = 0
         confirmAgain.Enabled = levelButton.Enabled
@@ -555,7 +670,7 @@ Public Partial Class PalletScannerView
                 Return
             End If
             Dim current = ConnectionRecovery.Pending()
-            If current IsNot Nothing AndAlso current.ReviewRequired Then
+            If current IsNot Nothing AndAlso current.ReviewRequired AndAlso current.RejectedBySql Then
                 If MessageBox.Show(
                     description & Environment.NewLine & Environment.NewLine &
                     "CCS no contiene la operación rechazada. " &
@@ -725,7 +840,9 @@ Public Partial Class PalletScannerView
         End Try
 
         buildState.Text = "Contenedor: " & activeContainer.Code & "  |  " & EstadoPalletVisible(activeContainer.Status)
-        If activeContainer.Status <> "OPEN" Then
+        If activeContainer.Status <> "OPEN" AndAlso
+           ConnectionRecovery.Pending() Is Nothing AndAlso
+           ScanRejectionHold.Pending() Is Nothing Then
             StationSettings.UnlockPallet(activeContainer.Code)
         End If
         scannedList.Items.Clear()
@@ -1020,7 +1137,7 @@ Public Partial Class PalletScannerView
                 ' El servidor rechazo transaccionalmente esta insercion.
                 ' Verificar en CCS antes de descartar el intento durable local.
                 Try
-                    ConnectionRecovery.FlagReview(ex.Message)
+                    ConnectionRecovery.MarkBusinessRejected(ex.Message)
                     ConnectionRecovery.DismissRejectedAfterCheck()
                     If sqlError.Number = 51106 OrElse sqlError.Number = 51108 OrElse
                        sqlError.Number = 51109 Then
@@ -1180,7 +1297,7 @@ Public Partial Class PalletScannerView
         Dim sqlError = TryCast(ex, Microsoft.Data.SqlClient.SqlException)
         If sqlError IsNot Nothing AndAlso (sqlError.Number >= 50000 OrElse
                                            sqlError.Number = 2601 OrElse sqlError.Number = 2627) Then
-            ConnectionRecovery.FlagReview(ex.Message)
+            ConnectionRecovery.MarkBusinessRejected(ex.Message)
         End If
         If ConnectionRecovery.Pending() IsNot Nothing Then
             ResetVerification()

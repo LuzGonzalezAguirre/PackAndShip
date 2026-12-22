@@ -1186,7 +1186,8 @@ Public Partial Class PalletScannerView
         lblLevelsCount.Text = "0 / 0"
         lblLevelPiecesCount.Text = "0 / 0"
         lblPalletPiecesCount.Text = "0 / 0"
-        buildState.Text = "Listo para la siguiente " & PackageNoun()
+        buildState.Text = If(PackageNoun() = "caja",
+                             "Listo para la siguiente caja", "Listo para el siguiente pallet")
         UpdatePackageLabels()
         SetQWallStatus("Verificar al escanear")
         UpdateScannerAvailability()

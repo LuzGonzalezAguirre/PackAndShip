@@ -64,6 +64,19 @@ Public NotInheritable Class ScanFormatValidator
             Next
         Next
         If rule.ScanCount = 1 Then
+            ' John Deere prints a client-only QR. Never invent an SSI code:
+            ' it must be resolved to an exact, unambiguous Q-Wall product later.
+            Dim isJohnDeere = String.Equals(part.BusinessUnit.Trim(), "JOHN DEERE",
+                                            StringComparison.OrdinalIgnoreCase)
+            If isJohnDeere AndAlso Not extracted.ContainsKey("frameSN") AndAlso
+               extracted.ContainsKey("volvoSerialNumber") AndAlso fields.Count = 1 Then
+                Return New ScanFormatResult With {
+                    .Valid = True,
+                    .ClientSerial = extracted("volvoSerialNumber"),
+                    .GeneratedClientCode = firstRaw.Trim(),
+                    .Message = "QR de John Deere válido. Se debe resolver la serie SSI en Q-Wall."
+                }
+            End If
             ' Q-Wall special Volvo models use a single SSI scan and build the
             ' client serial from the catalog Client PN + space + extracted digits.
             ' Never invent a serial when the SSI mapping or Client PN is missing.

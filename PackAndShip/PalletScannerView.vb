@@ -747,7 +747,8 @@ Public Partial Class PalletScannerView
         confirmAgain.Visible = levelButton.Enabled
         confirmAgain.Text = If(current IsNot Nothing AndAlso
                                current.LevelNumber = activeContainer.Levels.Count,
-                               "Confirmar cierre final de " & PackageNoun(),
+                               If(PackageNoun() = "caja", "Confirmar cierre final de la caja",
+                                  "Confirmar cierre final del pallet"),
                                "Confirmar nivel empacado")
     End Sub
 

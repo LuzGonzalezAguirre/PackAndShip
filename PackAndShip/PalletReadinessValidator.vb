@@ -74,7 +74,7 @@ Public NotInheritable Class PalletReadinessValidator
                                          StringComparison.OrdinalIgnoreCase)
         Dim clientOnlyScan = rule.ScanCount = 1 AndAlso isJohnDeere AndAlso
                              main.Count = 0 AndAlso client.Count = 1 AndAlso
-                             client(0).ScanIndex = 0
+                             items.Count = 1 AndAlso client(0).ScanIndex = 0
         If Not clientOnlyScan Then
             If main.Count <> 1 OrElse main(0).ScanIndex <> 0 Then
                 Return "El primer escaneo debe extraer exactamente una serie SSI (frameSN)."

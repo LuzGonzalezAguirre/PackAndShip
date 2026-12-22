@@ -25,6 +25,7 @@ Public NotInheritable Class PaSPackedContainer
     Public Property Code As String = ""
     Public Property PartId As Integer
     Public Property Status As String = ""
+    Public Property PackagingType As String = "PALLET"
     Public Property ClosedByUserId As Integer?
     Public Property ClosedAt As DateTime?
     Public Property Levels As New List(Of PaSPackedLevel)()
@@ -99,9 +100,12 @@ Public NotInheritable Class PaSPackingData
     Private Shared Function ReadContainer(id As Integer, cn As SqlConnection) As PaSPackedContainer
         Dim container As PaSPackedContainer = Nothing
         Using cmd As New SqlCommand(
-            "SELECT c.container_id,c.container_code,c.status,cfg.pn_id,c.closed_by_user_id,c.closed_at " &
+            "SELECT c.container_id,c.container_code,c.status,cfg.pn_id,c.closed_by_user_id,c.closed_at, " &
+            "COALESCE(pack.packaging_type, 'PALLET') " &
             "FROM dbo.ssi_PaS_Containers c " &
             "INNER JOIN dbo.ssi_PaS_PalletConfigurations cfg ON cfg.configuration_id=c.configuration_id " &
+            "JOIN dbo.ssi_PartNumbers pn ON pn.pn_id=cfg.pn_id " &
+            "LEFT JOIN dbo.ssi_PaS_BusinessUnitPackaging pack ON pack.bu_id=pn.bu_id " &
             "WHERE c.container_id=@id", cn)
             cmd.Parameters.Add("@id", SqlDbType.Int).Value = id
             Using reader = cmd.ExecuteReader()
@@ -111,6 +115,7 @@ Public NotInheritable Class PaSPackingData
                         .Code = reader.GetString(1),
                         .Status = reader.GetString(2),
                         .PartId = reader.GetInt32(3),
+                        .PackagingType = reader.GetString(6),
                         .ClosedByUserId = If(reader.IsDBNull(4), CType(Nothing, Integer?),
                                              reader.GetInt32(4)),
                         .ClosedAt = If(reader.IsDBNull(5), CType(Nothing, DateTime?),

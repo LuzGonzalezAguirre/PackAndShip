@@ -494,6 +494,7 @@ Public Partial Class PalletScannerView
             buildState.Text = "Esperando contenedor y modelo"
             ShowConfiguredPalletMetrics()
             activeContainer = Nothing
+            UpdatePackageLabels()
             lbl_lot.Text = "P######"
             scanTable = New System.Data.DataTable()
             displayedContainerId = 0

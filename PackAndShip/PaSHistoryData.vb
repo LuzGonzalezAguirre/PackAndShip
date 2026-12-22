@@ -12,6 +12,7 @@ Public NotInheritable Class PaSHistoryData
         Const sql As String =
             "SELECT c.container_id AS ContainerId, c.container_code AS Pallet, " &
             "pn.ssiPN AS Model, c.status AS Status, " &
+            "CASE WHEN pack.packaging_type='BOX' THEN 'Caja' ELSE 'Pallet' END AS TipoEmpaque, " &
             "COALESCE(SUM(l.required_pieces),0) AS Required, " &
             "CASE WHEN c.status='TRANSFERRED' THEN pc.actual_pieces ELSE " &
             "(SELECT COUNT(*) FROM dbo.ssi_PaS_ContainerPieces cp " &
@@ -24,6 +25,7 @@ Public NotInheritable Class PaSHistoryData
             "FROM dbo.ssi_PaS_Containers c " &
             "JOIN dbo.ssi_PaS_PalletConfigurations cfg ON cfg.configuration_id=c.configuration_id " &
             "JOIN dbo.ssi_PartNumbers pn ON pn.pn_id=cfg.pn_id " &
+            "LEFT JOIN dbo.ssi_PaS_BusinessUnitPackaging pack ON pack.bu_id=pn.bu_id " &
             "JOIN dbo.ssi_PaS_Users creator ON creator.user_id=c.created_by_user_id " &
             "LEFT JOIN dbo.ssi_PaS_Users closer ON closer.user_id=c.closed_by_user_id " &
             "OUTER APPLY (SELECT TOP(1) pc.* FROM dbo.ssi_PaS_PartialClosures pc " &
@@ -38,7 +40,7 @@ Public NotInheritable Class PaSHistoryData
             "AND (@part='' OR pn.ssiPN LIKE '%' + @part + '%') " &
             "AND (@status='' OR c.status=@status) " &
             "AND c.created_at>=@fromDate AND c.created_at<@toDate " &
-            "GROUP BY c.container_id,c.container_code,pn.ssiPN,c.status, " &
+            "GROUP BY c.container_id,c.container_code,pn.ssiPN,c.status,pack.packaging_type, " &
             "creator.name,c.created_at,closer.name,c.closed_at,pc.actual_pieces,pc.reason, " &
             "dst.container_code,src.container_code " &
             "ORDER BY c.created_at DESC, c.container_id DESC"
@@ -60,7 +62,7 @@ Public NotInheritable Class PaSHistoryData
         Const sql As String =
             "SELECT CONVERT(date,p.scanned_at) AS ScanDateUTC, " &
             "pn.ssiPN AS Model,u.name AS Operator, " &
-            "COUNT(*) AS PackedPieces,COUNT(DISTINCT c.container_id) AS Pallets " &
+            "COUNT(*) AS PackedPieces,COUNT(DISTINCT c.container_id) AS Contenedores " &
             "FROM dbo.ssi_PaS_ContainerPieces p " &
             "JOIN dbo.ssi_PaS_ContainerLevels l ON l.container_level_id=p.container_level_id " &
             "JOIN dbo.ssi_PaS_Containers c ON c.container_id=l.container_id " &

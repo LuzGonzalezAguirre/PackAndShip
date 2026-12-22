@@ -1,6 +1,8 @@
 -- 027_packaging_unit_per_customer.sql
 -- Ejecutar en CCS antes de instalar el cliente WinForms actualizado.
 -- Configuracion de tipo de empaque por BU; no altera Q-Wall ni pallets existentes.
+USE CCS;
+GO
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
 GO

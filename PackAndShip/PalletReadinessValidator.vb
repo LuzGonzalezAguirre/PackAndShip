@@ -12,7 +12,7 @@ Public NotInheritable Class PalletReadinessValidator
                                       fields As IEnumerable(Of ScanFieldRecord),
                                       customerId As Integer) As String
         If part Is Nothing OrElse part.Id <= 0 Then
-            Return "Selecciona un modelo válido antes de abrir el pallet."
+            Return "Selecciona un modelo válido antes de abrir el empaque."
         End If
         If Not part.BusinessUnitId.HasValue OrElse
            part.BusinessUnitId.Value <> customerId Then
@@ -20,12 +20,12 @@ Public NotInheritable Class PalletReadinessValidator
         End If
         If configuration Is Nothing OrElse Not configuration.IsActive OrElse
            configuration.PartId <> part.Id Then
-            Return "El modelo " & part.Number & " no tiene configuración de pallet activa."
+            Return "El modelo " & part.Number & " no tiene configuración de empaque activa."
         End If
         If configuration.Levels Is Nothing OrElse configuration.Levels.Count = 0 OrElse
            configuration.Levels.Any(Function(q) q <= 0) OrElse
            configuration.Levels.Sum(Function(q) CLng(q)) <> CLng(configuration.TotalPieces) Then
-            Return "Los niveles del pallet no corresponden a la cantidad total configurada."
+            Return "Los niveles del empaque no corresponden a la cantidad total configurada."
         End If
         If rule Is Nothing OrElse Not rule.IsActive OrElse rule.PartId <> part.Id OrElse
            rule.CustomerId <> customerId Then

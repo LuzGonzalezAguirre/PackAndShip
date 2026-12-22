@@ -35,6 +35,8 @@ Public Class Form1
         AddHandler setupCustomerItem.Click, AddressOf ChangeDefaultCustomer
         AddHandler setupUsersItem.Click, AddressOf OpenUsersSetup
         AddHandler setupPalletItem.Click, AddressOf OpenPalletConfiguration
+        setupPalletItem.Text = "Configuración de empaque"
+        menuHistory.Text = "Historial de cajas / pallets"
         AddHandler setupRulesItem.Click, AddressOf OpenScanRules
         AddHandler setupGeneralItem.Click, AddressOf OpenGeneralSettings
         AddHandler helpAboutItem.Click, Sub()

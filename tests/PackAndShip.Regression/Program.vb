@@ -9,6 +9,7 @@ Public Class PaSPart
     Public Property Number As String = ""
     Public Property ClientNumber As String = ""
     Public Property BusinessUnitId As Integer?
+    Public Property BusinessUnit As String = ""
 End Class
 
 Public Class PalletConfiguration
@@ -69,7 +70,7 @@ Module Program
     Private Function Part() As PaSPart
         Return New PaSPart With {
             .Id = 7, .Number = "43306.6", .ClientNumber = "24726240-P02",
-            .BusinessUnitId = 3
+            .BusinessUnitId = 3, .BusinessUnit = "VOLVO"
         }
     End Function
 
@@ -103,7 +104,58 @@ Module Program
         Return PalletReadinessValidator.GetProblem(Part(), Config(), Rule(count), Fields(count), 3)
     End Function
 
+    Private Function DeerePart() As PaSPart
+        Return New PaSPart With {
+            .Id = 88, .Number = "43422.6", .ClientNumber = "RE123",
+            .BusinessUnitId = 6, .BusinessUnit = "JOHN DEERE"
+        }
+    End Function
+
+    Private Function DeereRule() As ScanRuleRecord
+        Return New ScanRuleRecord With {
+            .Id = 89, .PartId = 88, .CustomerId = 6,
+            .IsActive = True, .ScanCount = 1
+        }
+    End Function
+
+    Private Function DeereFields() As List(Of ScanFieldRecord)
+        Return New List(Of ScanFieldRecord) From {
+            New ScanFieldRecord With {
+                .FieldTarget = "volvoSerialNumber",
+                .ScanIndex = 0, .PrefixValue = "RE123",
+                .FixedLength = 9
+            }
+        }
+    End Function
+
     Sub Main()
+        Test("John Deere: un QR cliente es válido en el preflight", Sub()
+            AssertEqual("", PalletReadinessValidator.GetProblem(
+                DeerePart(), New PalletConfiguration With {
+                    .PartId = 88, .TotalPieces = 20,
+                    .Levels = New List(Of Integer) From {20}
+                }, DeereRule(), DeereFields(), 6))
+        End Sub)
+        Test("John Deere: QR cliente sin SSI inventada", Sub()
+            Dim result = ScanFormatValidator.CheckScans(
+                "RE123 123456789", "", DeereRule(), DeereFields(), DeerePart())
+            If Not result.Valid Then Throw New Exception(result.Message)
+            AssertEqual("", result.InternalSerial)
+            AssertEqual("RE123 123456789", result.GeneratedClientCode)
+        End Sub)
+        Test("John Deere: se rechaza QR con prefijo equivocado", Sub()
+            Dim result = ScanFormatValidator.CheckScans(
+                "WRONG 123456789", "", DeereRule(), DeereFields(), DeerePart())
+            If result.Valid Then Throw New Exception("Aceptó prefijo no configurado")
+        End Sub)
+        Test("Volvo: no se acepta regla exclusiva de cliente", Sub()
+            Dim p = Part()
+            Dim r = Rule(1)
+            Dim fields = DeereFields()
+            fields(0).PrefixValue = p.ClientNumber
+            AssertContains("primer", PalletReadinessValidator.GetProblem(
+                p, Config(), r, fields, 3))
+        End Sub)
         Test("Dos escaneos: configuración válida", Sub() AssertEqual("", Problem()))
         Test("Un escaneo: configuración válida", Sub() AssertEqual("", Problem(1)))
         Test("Configuración inactiva", Sub()

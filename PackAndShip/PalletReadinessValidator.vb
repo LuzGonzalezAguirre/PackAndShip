@@ -12,7 +12,7 @@ Public NotInheritable Class PalletReadinessValidator
                                       fields As IEnumerable(Of ScanFieldRecord),
                                       customerId As Integer) As String
         If part Is Nothing OrElse part.Id <= 0 Then
-            Return "Selecciona un modelo válido antes de abrir el pallet."
+            Return "Selecciona un modelo válido antes de abrir el empaque."
         End If
         If Not part.BusinessUnitId.HasValue OrElse
            part.BusinessUnitId.Value <> customerId Then
@@ -20,12 +20,12 @@ Public NotInheritable Class PalletReadinessValidator
         End If
         If configuration Is Nothing OrElse Not configuration.IsActive OrElse
            configuration.PartId <> part.Id Then
-            Return "El modelo " & part.Number & " no tiene configuración de pallet activa."
+            Return "El modelo " & part.Number & " no tiene configuración de empaque activa."
         End If
         If configuration.Levels Is Nothing OrElse configuration.Levels.Count = 0 OrElse
            configuration.Levels.Any(Function(q) q <= 0) OrElse
            configuration.Levels.Sum(Function(q) CLng(q)) <> CLng(configuration.TotalPieces) Then
-            Return "Los niveles del pallet no corresponden a la cantidad total configurada."
+            Return "Los niveles del empaque no corresponden a la cantidad total configurada."
         End If
         If rule Is Nothing OrElse Not rule.IsActive OrElse rule.PartId <> part.Id OrElse
            rule.CustomerId <> customerId Then
@@ -70,12 +70,19 @@ Public NotInheritable Class PalletReadinessValidator
         End If
         Dim main = items.Where(Function(f) f.FieldTarget = "frameSN").ToList()
         Dim client = items.Where(Function(f) f.FieldTarget = "volvoSerialNumber").ToList()
-        If main.Count <> 1 OrElse main(0).ScanIndex <> 0 Then
-            Return "El primer escaneo debe extraer exactamente una serie SSI (frameSN)."
+        Dim isJohnDeere = String.Equals(part.BusinessUnit.Trim(), "JOHN DEERE",
+                                         StringComparison.OrdinalIgnoreCase)
+        Dim clientOnlyScan = rule.ScanCount = 1 AndAlso isJohnDeere AndAlso
+                             main.Count = 0 AndAlso client.Count = 1 AndAlso
+                             items.Count = 1 AndAlso client(0).ScanIndex = 0
+        If Not clientOnlyScan Then
+            If main.Count <> 1 OrElse main(0).ScanIndex <> 0 Then
+                Return "El primer escaneo debe extraer exactamente una serie SSI (frameSN)."
+            End If
         End If
         If rule.ScanCount = 1 Then
-            If client.Count <> 0 Then
-                Return "Una regla de escaneo único no puede pedir una segunda serie del cliente."
+            If Not clientOnlyScan AndAlso client.Count <> 0 Then
+                Return "Una regla de escaneo SSI único no puede pedir una segunda serie del cliente."
             End If
         ElseIf client.Count <> 1 OrElse client(0).ScanIndex <> 1 Then
             Return "El segundo escaneo debe extraer exactamente una serie del cliente."

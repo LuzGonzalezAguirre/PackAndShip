@@ -148,10 +148,10 @@ Partial Class SetupDashboardForm
         Me.usersCard.Controls.Add(Me.usersButton)
         Me.palletCard.BackColor = System.Drawing.Color.White
         Me.palletCard.BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle
-        Me.palletTitle.Text = "Configuración de pallets"
+        Me.palletTitle.Text = "Configuración de empaque"
         Me.palletTitle.Font = New System.Drawing.Font("Segoe UI",13.0!,System.Drawing.FontStyle.Bold)
-        Me.palletDescription.Text = "Números de parte, niveles y cantidades"
-        Me.palletButton.Text = "Configurar pallets"
+        Me.palletDescription.Text = "Caja / Pallet por cliente, niveles y cantidades"
+        Me.palletButton.Text = "Configurar empaque"
         Me.palletButton.BackColor = System.Drawing.Color.FromArgb(31,78,121)
         Me.palletButton.ForeColor = System.Drawing.Color.White
         Me.palletCard.Controls.Add(Me.palletTitle)
@@ -172,7 +172,7 @@ Partial Class SetupDashboardForm
         Me.generalCard.BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle
         Me.generalTitle.Text = "Configuración general"
         Me.generalTitle.Font = New System.Drawing.Font("Segoe UI",13.0!,System.Drawing.FontStyle.Bold)
-        Me.generalDescription.Text = "Formato de pallet compartido en SQL Server"
+        Me.generalDescription.Text = "Formato de identificador compartido en SQL Server"
         Me.generalButton.Text = "Abrir configuración"
         Me.generalButton.BackColor = System.Drawing.Color.FromArgb(31,78,121)
         Me.generalButton.ForeColor = System.Drawing.Color.White

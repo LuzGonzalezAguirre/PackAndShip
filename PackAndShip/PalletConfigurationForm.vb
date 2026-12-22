@@ -25,23 +25,79 @@ Public Class PalletConfigurationForm
     Private parts As New List(Of PaSPart)()
     Private selectedPart As PaSPart
     Private isLoading As Boolean
+    Private ReadOnly packagingCaption As New Label With {
+        .Text = "Tipo de empaque del cliente", .Location = New Point(15, 198),
+        .Size = New Size(340, 23)
+    }
+    Private ReadOnly packagingPicker As New ComboBox With {
+        .DropDownStyle = ComboBoxStyle.DropDownList,
+        .Location = New Point(15, 222), .Size = New Size(355, 32)
+    }
+    Private ReadOnly savePackagingButton As New Button With {
+        .Text = "Guardar tipo de empaque",
+        .Location = New Point(15, 262), .Size = New Size(355, 39)
+    }
 
     Public Sub New()
         InitializeComponent()
+        packagingPicker.Items.AddRange(New Object() {"Pallet", "Caja"})
+        browser.Controls.Add(packagingCaption)
+        browser.Controls.Add(packagingPicker)
+        browser.Controls.Add(savePackagingButton)
+        StyleButton(savePackagingButton)
         BindEvents()
         EnableEditor(False)
+        RefreshPackagingType()
         AddHandler Shown, Sub() LoadParts()
     End Sub
 
     Private Sub BindEvents()
         AddHandler searchBox.TextChanged, Sub() FilterParts()
-        AddHandler buPicker.SelectedIndexChanged, Sub() FilterParts()
+        AddHandler buPicker.SelectedIndexChanged, AddressOf CustomerChanged
+        AddHandler savePackagingButton.Click, AddressOf SaveCustomerPackagingType
         AddHandler partsList.SelectedIndexChanged, AddressOf PartSelected
         AddHandler refreshButton.Click, Sub() LoadParts()
         AddHandler distributeButton.Click, AddressOf GenerateLevels
         AddHandler addLevelButton.Click, Sub() AddLevel(1)
         AddHandler saveButton.Click, AddressOf SaveConfiguration
         AddHandler levelsPanel.Resize, Sub() ResizeRows()
+    End Sub
+
+    Private Sub CustomerChanged(sender As Object, e As EventArgs)
+        If isLoading Then Return
+        FilterParts()
+        RefreshPackagingType()
+    End Sub
+
+    Private Sub RefreshPackagingType()
+        Dim customer = TryCast(buPicker.SelectedItem, BusinessUnit)
+        Dim enabled = customer IsNot Nothing AndAlso customer.Id > 0
+        packagingPicker.Enabled = enabled
+        savePackagingButton.Enabled = enabled AndAlso SessionContext.CanModifySetup
+        If Not enabled Then
+            packagingPicker.SelectedIndex = -1
+            Return
+        End If
+        Dim part = parts.FirstOrDefault(Function(x) x.BusinessUnitId.HasValue AndAlso
+                                                   x.BusinessUnitId.Value = customer.Id)
+        packagingPicker.SelectedIndex =
+            If(part IsNot Nothing AndAlso part.PackagingType = "BOX", 1, 0)
+    End Sub
+
+    Private Sub SaveCustomerPackagingType(sender As Object, e As EventArgs)
+        Dim customer = TryCast(buPicker.SelectedItem, BusinessUnit)
+        If customer Is Nothing OrElse customer.Id <= 0 Then Return
+        Dim kind = If(packagingPicker.SelectedIndex = 1, "BOX", "PALLET")
+        Try
+            PalletConfigurationData.SaveBusinessUnitPackagingType(customer.Id, kind)
+            LoadParts()
+            MessageBox.Show("Tipo de empaque del cliente guardado: " &
+                            If(kind = "BOX", "Caja", "Pallet") & ".",
+                            "Configuración", MessageBoxButtons.OK, MessageBoxIcon.Information)
+        Catch ex As Exception
+            MessageBox.Show(ex.Message, "No se pudo guardar el tipo de empaque",
+                            MessageBoxButtons.OK, MessageBoxIcon.Error)
+        End Try
     End Sub
 
     Private Sub StyleButton(button As Button)
@@ -74,6 +130,7 @@ Public Class PalletConfigurationForm
             buPicker.SelectedIndex = If(customerIndex >= 0, customerIndex, 0)
             isLoading = False
             FilterParts(selectedId)
+            RefreshPackagingType()
         Catch ex As Exception
             isLoading = False
             MessageBox.Show(ex.Message, "No se pudo cargar el catálogo de partes",
@@ -126,12 +183,13 @@ Public Class PalletConfigurationForm
             ClearLevels()
             titleLabel.Text = selectedPart.DisplayName
             statusLabel.Text = selectedPart.BusinessUnit
+            Dim typeLabel = If(selectedPart.PackagingType = "BOX", "Caja", "Pallet")
             If config Is Nothing Then
-                statusLabel.Text = selectedPart.BusinessUnit & " • Sin configurar • Configuración nueva"
+                statusLabel.Text = selectedPart.BusinessUnit & " • " & typeLabel & " • Configuración nueva"
                 activeCheck.Checked = True
                 AddLevel(1)
             Else
-                statusLabel.Text = selectedPart.BusinessUnit & " • Configuración existente"
+                statusLabel.Text = selectedPart.BusinessUnit & " • " & typeLabel & " • Configuración existente"
                 activeCheck.Checked = config.IsActive
                 For Each quantity In config.Levels
                     AddLevel(quantity)
@@ -229,7 +287,7 @@ Public Class PalletConfigurationForm
         }
         AddHandler remove.Click, Sub()
                                      If quantityInputs.Count <= 1 Then
-                                         MessageBox.Show("Un pallet necesita al menos un nivel.")
+                                         MessageBox.Show("El empaque necesita al menos un nivel.")
                                          Return
                                      End If
                                      quantityInputs.Remove(input)
@@ -274,7 +332,7 @@ Public Class PalletConfigurationForm
         Dim quantities = quantityInputs.Select(Function(input) CInt(input.Value)).ToList()
         Try
             PalletConfigurationData.SaveConfiguration(selectedPart.Id, quantities, activeCheck.Checked)
-            MessageBox.Show("Configuración de pallet guardada correctamente.",
+            MessageBox.Show("Configuración de empaque guardada correctamente.",
                             "Guardado", MessageBoxButtons.OK, MessageBoxIcon.Information)
             Dim currentPartId = selectedPart.Id
             LoadParts()

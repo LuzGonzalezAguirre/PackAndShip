@@ -69,8 +69,8 @@ Partial Class PalletConfigurationForm
         Me.buPicker.Location = New System.Drawing.Point(15,155)
         Me.buPicker.Size = New System.Drawing.Size(355,32)
         Me.partsList.Name = "partsList"
-        Me.partsList.Location = New System.Drawing.Point(15,204)
-        Me.partsList.Size = New System.Drawing.Size(355,338)
+        Me.partsList.Location = New System.Drawing.Point(15,313)
+        Me.partsList.Size = New System.Drawing.Size(355,225)
         Me.refreshButton.Name = "refreshButton"
         Me.refreshButton.Location = New System.Drawing.Point(15,552)
         Me.refreshButton.Size = New System.Drawing.Size(355,40)
@@ -125,14 +125,14 @@ Partial Class PalletConfigurationForm
         Me.saveButton.Name = "saveButton"
         Me.saveButton.Location = New System.Drawing.Point(205,558)
         Me.saveButton.Size = New System.Drawing.Size(225,41)
-        Me.heading.Text = "Configuración de pallets"
-        Me.subtitle.Text = "Una configuración de pallet por número de parte"
+        Me.heading.Text = "Configuración de empaque"
+        Me.subtitle.Text = "Tipo de empaque por cliente y cantidades por número de parte"
         Me.browserHeading.Text = "Números de parte"
         Me.searchCaption.Text = "Buscar número de parte"
-        Me.customerCaption.Text = "Cliente (solo filtro)"
+        Me.customerCaption.Text = "Cliente"
         Me.refreshButton.Text = "Actualizar catálogo"
         Me.titleLabel.Text = "Selecciona un número de parte"
-        Me.statusLabel.Text = "Selecciona una parte del catálogo para configurar su pallet."
+        Me.statusLabel.Text = "Selecciona una parte del catálogo para configurar su empaque."
         Me.activeCheck.Text = "Configuración activa"
         Me.distributionTitle.Text = "Distribución rápida de niveles"
         Me.levelCaption.Text = "Niveles totales"
@@ -209,7 +209,7 @@ Partial Class PalletConfigurationForm
         Me.MinimumSize = New System.Drawing.Size(0,0)
         Me.FormBorderStyle = System.Windows.Forms.FormBorderStyle.Sizable
         Me.StartPosition = System.Windows.Forms.FormStartPosition.CenterParent
-        Me.Text = "PackAndShip | Configuración de pallets"
+        Me.Text = "PackAndShip | Configuración de empaque"
         Me.BackColor = System.Drawing.Color.FromArgb(244,247,250)
         Me.Font = New System.Drawing.Font("Segoe UI",10.0!)
         Me.ResumeLayout(False)

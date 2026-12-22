@@ -11,6 +11,7 @@ Public Partial Class PalletScannerView
     Private activeContainer As PaSPackedContainer
     Private verifiedSsi As String = ""
     Private verifiedClient As String = ""
+    Private verifiedScanInput As String = ""
     Private ReadOnly clockTimer As New Timer With {.Interval = 1000}
     Private parts As New List(Of PaSPart)()
     Private selectedConfiguration As PalletConfiguration
@@ -394,7 +395,9 @@ Public Partial Class PalletScannerView
         End Try
     End Function
 
-    Private Sub RejectPiece(kind As String, detail As String)
+    Private Sub RejectPiece(kind As String, detail As String,
+                            Optional resolvedSsi As String = Nothing,
+                            Optional resolvedClient As String = Nothing)
         ResetVerification()
         scanStatus.ForeColor = Color.DarkRed
         scanStatus.Text = "RECHAZADO: " & detail
@@ -408,8 +411,9 @@ Public Partial Class PalletScannerView
                 .ContainerId = activeContainer.Id,
                 .ActorUserId = SessionContext.UserId,
                 .RejectionType = kind,
-                .SsiCode = firstQr.Text.Trim(),
-                .ClientCode = secondQr.Text.Trim(),
+                .SsiCode = If(resolvedSsi, If(IsJohnDeereClientScan(), "", firstQr.Text.Trim())),
+                .ClientCode = If(resolvedClient, If(IsJohnDeereClientScan(),
+                    firstQr.Text.Trim(), secondQr.Text.Trim())),
                 .Reason = detail
             }
             ScanRejectionHold.Save(incident)
@@ -494,6 +498,7 @@ Public Partial Class PalletScannerView
             buildState.Text = "Esperando contenedor y modelo"
             ShowConfiguredPalletMetrics()
             activeContainer = Nothing
+            UpdatePackageLabels()
             lbl_lot.Text = "P######"
             scanTable = New System.Data.DataTable()
             displayedContainerId = 0
@@ -607,6 +612,7 @@ Public Partial Class PalletScannerView
         modelReadinessProblem = "Selecciona un modelo."
         ShowConfiguredPalletMetrics()
         Dim part = TryCast(partPicker.SelectedItem, PaSPart)
+        UpdatePackageLabels()
         If part Is Nothing Then
             ConfigureScanMode()
             UpdateScannerAvailability()
@@ -638,13 +644,26 @@ Public Partial Class PalletScannerView
         UpdateScannerAvailability()
     End Sub
 
+    Private Function IsJohnDeereClientScan() As Boolean
+        Dim part = TryCast(partPicker.SelectedItem, PaSPart)
+        Return part IsNot Nothing AndAlso
+            String.Equals(part.BusinessUnit.Trim(), "JOHN DEERE",
+                          StringComparison.OrdinalIgnoreCase) AndAlso
+            selectedRule IsNot Nothing AndAlso selectedRule.ScanCount = 1 AndAlso
+            selectedFields.Count = 1 AndAlso selectedFields(0).ScanIndex = 0 AndAlso
+            selectedFields(0).FieldTarget = "volvoSerialNumber"
+    End Function
+
     Private Sub ConfigureScanMode()
         Dim singleScan = selectedRule IsNot Nothing AndAlso selectedRule.ScanCount = 1
-        scanHelp.Text = If(singleScan,
-            "Escanea SSI una vez. La serie del cliente se genera según el modelo.",
-            "Escanea primero SSI y luego cliente. Presiona Enter después de cada código.")
-        clientScanLabel.Text = If(singleScan,
-            "SERIE DEL CLIENTE — VISTA AUTOMÁTICA", "ESCANEO 2 — SERIE DEL CLIENTE")
+        Dim clientOnly = IsJohnDeereClientScan()
+        ssiCaption.Text = If(clientOnly, "01  QR DEL CLIENTE", "01  SERIE SSI")
+        scanHelp.Text = If(clientOnly, "Escanea el QR del cliente John Deere una vez.",
+            If(singleScan, "Escanea SSI una vez. La serie del cliente se genera según el modelo.",
+                "Escanea primero SSI y luego cliente. Presiona Enter después de cada código."))
+        clientScanLabel.Text = If(clientOnly, "SERIE DEL CLIENTE — CONFIRMADA EN Q-WALL",
+            If(singleScan, "SERIE DEL CLIENTE — VISTA AUTOMÁTICA",
+                "ESCANEO 2 — SERIE DEL CLIENTE"))
         secondQr.ReadOnly = singleScan
         secondQr.TabStop = Not singleScan
         secondQr.BackColor = If(singleScan, Color.FromArgb(242, 247, 252), Color.White)
@@ -690,6 +709,7 @@ Public Partial Class PalletScannerView
     Private Sub ResetVerification()
         verifiedSsi = ""
         verifiedClient = ""
+        verifiedScanInput = ""
         recordButton.Enabled = False
     End Sub
 
@@ -726,7 +746,7 @@ Public Partial Class PalletScannerView
         recordButton.Enabled = canWrite AndAlso openNow AndAlso current IsNot Nothing AndAlso
             String.IsNullOrEmpty(modelReadinessProblem) AndAlso
             verifiedSsi <> "" AndAlso verifiedClient <> "" AndAlso
-            firstQr.Text.Trim() = verifiedSsi AndAlso
+            firstQr.Text.Trim() = verifiedScanInput AndAlso
             selectedRule IsNot Nothing AndAlso
             (selectedRule.ScanCount = 1 OrElse secondQr.Text.Trim() = verifiedClient)
         levelButton.Enabled = canWrite AndAlso openNow AndAlso current IsNot Nothing AndAlso
@@ -745,7 +765,8 @@ Public Partial Class PalletScannerView
         confirmAgain.Visible = levelButton.Enabled
         confirmAgain.Text = If(current IsNot Nothing AndAlso
                                current.LevelNumber = activeContainer.Levels.Count,
-                               "Confirmar cierre final del pallet",
+                               If(PackageNoun() = "caja", "Confirmar cierre final de la caja",
+                                  "Confirmar cierre final del pallet"),
                                "Confirmar nivel empacado")
     End Sub
 
@@ -883,6 +904,23 @@ Public Partial Class PalletScannerView
     End Sub
 
     ' Indicadores sin pallet abierto: muestran la configuración del modelo seleccionado.
+    Private Function PackageNoun() As String
+        Dim part = TryCast(partPicker.SelectedItem, PaSPart)
+        Dim kind = If(activeContainer Is Nothing,
+                      If(part Is Nothing, "PALLET", part.PackagingType),
+                      activeContainer.PackagingType)
+        Return If(String.Equals(kind, "BOX", StringComparison.OrdinalIgnoreCase),
+                  "caja", "pallet")
+    End Function
+
+    Private Sub UpdatePackageLabels()
+        Dim unit = PackageNoun()
+        captionContainer.Text = If(unit = "caja", "N.º DE CAJA:", "N.º DE PALLET:")
+        Label1.Text = captionContainer.Text
+        progressTitle.Text = If(unit = "caja", "AVANCE DE CAJA", "AVANCE DEL PALLET")
+        lblPalletPiecesCaption.Text = If(unit = "caja", "PIEZAS POR CAJA", "PIEZAS POR PALLET")
+    End Sub
+
     Private Sub ShowConfiguredPalletMetrics()
         Dim configuration = selectedConfiguration
         If configuration Is Nothing OrElse Not configuration.IsActive Then
@@ -920,6 +958,7 @@ Public Partial Class PalletScannerView
         If activeContainer Is Nothing Then
             Throw New InvalidOperationException("No se encontró el contenedor.")
         End If
+        UpdatePackageLabels()
         lbl_lot.Text = activeContainer.Code
         RefreshLevelScanGrid()
         Dim current = activeContainer.CurrentLevel
@@ -959,7 +998,8 @@ Public Partial Class PalletScannerView
             levelTiles.ResumeLayout()
         End Try
 
-        buildState.Text = "Contenedor: " & activeContainer.Code & "  |  " & EstadoPalletVisible(activeContainer.Status)
+        buildState.Text = If(PackageNoun() = "caja", "Caja: ", "Pallet: ") &
+                          activeContainer.Code & "  |  " & EstadoPalletVisible(activeContainer.Status)
         If activeContainer.Status <> "OPEN" AndAlso
            ConnectionRecovery.Pending() Is Nothing AndAlso
            ScanRejectionHold.Pending() Is Nothing Then
@@ -1153,7 +1193,7 @@ Public Partial Class PalletScannerView
         secondQr.Clear()
         containerInput.Clear()
         scannedList.Items.Clear()
-        scannedList.Items.Add("No hay pallet activo. Ingresa o escanea el siguiente contenedor.")
+        scannedList.Items.Add("No hay " & PackageNoun() & " activo. Ingresa o escanea el siguiente código.")
         lbl_lot.Text = "P######"
         scanTable = New System.Data.DataTable()
         displayedContainerId = 0
@@ -1166,7 +1206,9 @@ Public Partial Class PalletScannerView
         lblLevelsCount.Text = "0 / 0"
         lblLevelPiecesCount.Text = "0 / 0"
         lblPalletPiecesCount.Text = "0 / 0"
-        buildState.Text = "Listo para el siguiente pallet"
+        buildState.Text = If(PackageNoun() = "caja",
+                             "Listo para la siguiente caja", "Listo para el siguiente pallet")
+        UpdatePackageLabels()
         SetQWallStatus("Verificar al escanear")
         UpdateScannerAvailability()
         containerInput.Focus()
@@ -1298,7 +1340,7 @@ Public Partial Class PalletScannerView
             Dim isLast = current.LevelNumber = activeContainer.Levels.Count
             Using dialog As New PackingConfirmationForm(
                 activeContainer.Code, current.LevelNumber, activeContainer.Levels.Count,
-                current.RequiredPieces, isLast)
+                current.RequiredPieces, isLast, activeContainer.PackagingType)
                 If dialog.ShowDialog(FindForm()) <> DialogResult.OK Then
                     scanStatus.ForeColor = Color.FromArgb(149, 94, 13)
                     scanStatus.Text = "El nivel está completo. Confirma el empaque físico para continuar."
@@ -1349,9 +1391,11 @@ Public Partial Class PalletScannerView
             ResetVerification()
             RefreshContainer()
             Dim closedCode = activeContainer.Code
+            Dim unit = PackageNoun()
             ResetAfterPalletClosed(closedCode)
             scanStatus.ForeColor = Color.DarkGreen
-            scanStatus.Text = "Pallet " & closedCode & " completado. Listo para el siguiente contenedor."
+            scanStatus.Text = unit.ToUpperInvariant() & " " & closedCode &
+                              " completado. Listo para el siguiente contenedor."
         Catch ex As Exception
             ShowPackingError(ex)
         End Try
@@ -1377,9 +1421,10 @@ Public Partial Class PalletScannerView
                 Throw New InvalidOperationException("CCS no confirmó el cierre parcial.")
             End If
             Dim closedCode = activeContainer.Code
+            Dim unit = PackageNoun()
             ResetAfterPalletClosed(closedCode)
             scanStatus.ForeColor = Color.DarkGreen
-            scanStatus.Text = "Pallet parcial " & closedCode & " cerrado con autorizaciones."
+            scanStatus.Text = unit & " parcial " & closedCode & " cerrado con autorizaciones."
         Catch ex As Exception
             ShowPackingError(ex)
         End Try
@@ -1486,10 +1531,17 @@ Public Partial Class PalletScannerView
             ' not only the extracted numeric portion. This is read-only.
             Dim fullClientCode As String = If(selectedRule.ScanCount = 1,
                                               result.GeneratedClientCode, secondQr.Text.Trim())
-            Dim qwall = QWallPassValidator.Verify(selectedPart.Id, firstQr.Text.Trim(), fullClientCode)
+            Dim ssiFullCode As String = firstQr.Text.Trim()
+            If IsJohnDeereClientScan() Then
+                ' Q-Wall is authoritative: find the exact existing frameSN
+                ' for the scanned client QR. Never guess or generate the SSI.
+                ssiFullCode = QWallPassValidator.ResolveSsiForClient(
+                    selectedPart.Id, fullClientCode)
+            End If
+            Dim qwall = QWallPassValidator.Verify(selectedPart.Id, ssiFullCode, fullClientCode)
             If Not qwall.Verified Then
                 SetQWallStatus("RECHAZADO")
-                RejectPiece("QWALL_REJECT", qwall.Message)
+                RejectPiece("QWALL_REJECT", qwall.Message, ssiFullCode, fullClientCode)
                 Return
             End If
 
@@ -1499,20 +1551,22 @@ Public Partial Class PalletScannerView
             ' piece. Check every matching SSI + Client pair, not only the
             ' product_id of the latest PASS inspection.
             Dim alreadyIn = RejectionAuthorizationData.FindPackedSerial(
-                selectedPart.Id, firstQr.Text.Trim(), fullClientCode)
+                selectedPart.Id, ssiFullCode, fullClientCode)
             If alreadyIn <> "" Then
                 Dim sameContainer = String.Equals(alreadyIn, activeContainer?.Code,
                                                   StringComparison.OrdinalIgnoreCase)
                 RejectPiece(If(sameContainer, "DUPLICATE_SAME", "DUPLICATE_OTHER"),
                             If(sameContainer,
                                "La pieza ya esta registrada en ESTE MISMO CONTENEDOR: " & alreadyIn,
-                               "La pieza ya esta registrada en OTRO CONTENEDOR: " & alreadyIn))
+                               "La pieza ya esta registrada en OTRO CONTENEDOR: " & alreadyIn),
+                            ssiFullCode, fullClientCode)
                 Return
             End If
 
             SetQWallStatus("VERIFIED")
-            verifiedSsi = firstQr.Text.Trim()
+            verifiedSsi = ssiFullCode
             verifiedClient = fullClientCode
+            verifiedScanInput = firstQr.Text.Trim()
             UpdatePackingButtons()
             If activeContainer Is Nothing Then
                 scanStatus.ForeColor = Color.DarkRed

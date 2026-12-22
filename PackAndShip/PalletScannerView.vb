@@ -11,6 +11,7 @@ Public Partial Class PalletScannerView
     Private activeContainer As PaSPackedContainer
     Private verifiedSsi As String = ""
     Private verifiedClient As String = ""
+    Private verifiedScanInput As String = ""
     Private ReadOnly clockTimer As New Timer With {.Interval = 1000}
     Private parts As New List(Of PaSPart)()
     Private selectedConfiguration As PalletConfiguration
@@ -640,13 +641,25 @@ Public Partial Class PalletScannerView
         UpdateScannerAvailability()
     End Sub
 
+    Private Function IsJohnDeereClientScan() As Boolean
+        Dim part = TryCast(partPicker.SelectedItem, PaSPart)
+        Return part IsNot Nothing AndAlso
+            String.Equals(part.BusinessUnit.Trim(), "JOHN DEERE",
+                          StringComparison.OrdinalIgnoreCase) AndAlso
+            selectedRule IsNot Nothing AndAlso selectedRule.ScanCount = 1 AndAlso
+            selectedFields.Count = 1 AndAlso selectedFields(0).ScanIndex = 0 AndAlso
+            selectedFields(0).FieldTarget = "volvoSerialNumber"
+    End Function
+
     Private Sub ConfigureScanMode()
         Dim singleScan = selectedRule IsNot Nothing AndAlso selectedRule.ScanCount = 1
-        scanHelp.Text = If(singleScan,
-            "Escanea SSI una vez. La serie del cliente se genera según el modelo.",
-            "Escanea primero SSI y luego cliente. Presiona Enter después de cada código.")
-        clientScanLabel.Text = If(singleScan,
-            "SERIE DEL CLIENTE — VISTA AUTOMÁTICA", "ESCANEO 2 — SERIE DEL CLIENTE")
+        Dim clientOnly = IsJohnDeereClientScan()
+        scanHelp.Text = If(clientOnly, "Escanea el QR del cliente John Deere una vez.",
+            If(singleScan, "Escanea SSI una vez. La serie del cliente se genera según el modelo.",
+                "Escanea primero SSI y luego cliente. Presiona Enter después de cada código."))
+        clientScanLabel.Text = If(clientOnly, "SERIE DEL CLIENTE — CONFIRMADA EN Q-WALL",
+            If(singleScan, "SERIE DEL CLIENTE — VISTA AUTOMÁTICA",
+                "ESCANEO 2 — SERIE DEL CLIENTE"))
         secondQr.ReadOnly = singleScan
         secondQr.TabStop = Not singleScan
         secondQr.BackColor = If(singleScan, Color.FromArgb(242, 247, 252), Color.White)
@@ -692,6 +705,7 @@ Public Partial Class PalletScannerView
     Private Sub ResetVerification()
         verifiedSsi = ""
         verifiedClient = ""
+        verifiedScanInput = ""
         recordButton.Enabled = False
     End Sub
 
@@ -728,7 +742,7 @@ Public Partial Class PalletScannerView
         recordButton.Enabled = canWrite AndAlso openNow AndAlso current IsNot Nothing AndAlso
             String.IsNullOrEmpty(modelReadinessProblem) AndAlso
             verifiedSsi <> "" AndAlso verifiedClient <> "" AndAlso
-            firstQr.Text.Trim() = verifiedSsi AndAlso
+            firstQr.Text.Trim() = verifiedScanInput AndAlso
             selectedRule IsNot Nothing AndAlso
             (selectedRule.ScanCount = 1 OrElse secondQr.Text.Trim() = verifiedClient)
         levelButton.Enabled = canWrite AndAlso openNow AndAlso current IsNot Nothing AndAlso
@@ -1513,7 +1527,14 @@ Public Partial Class PalletScannerView
             ' not only the extracted numeric portion. This is read-only.
             Dim fullClientCode As String = If(selectedRule.ScanCount = 1,
                                               result.GeneratedClientCode, secondQr.Text.Trim())
-            Dim qwall = QWallPassValidator.Verify(selectedPart.Id, firstQr.Text.Trim(), fullClientCode)
+            Dim ssiFullCode As String = firstQr.Text.Trim()
+            If IsJohnDeereClientScan() Then
+                ' Q-Wall is authoritative: find the exact existing frameSN
+                ' for the scanned client QR. Never guess or generate the SSI.
+                ssiFullCode = QWallPassValidator.ResolveSsiForClient(
+                    selectedPart.Id, fullClientCode)
+            End If
+            Dim qwall = QWallPassValidator.Verify(selectedPart.Id, ssiFullCode, fullClientCode)
             If Not qwall.Verified Then
                 SetQWallStatus("RECHAZADO")
                 RejectPiece("QWALL_REJECT", qwall.Message)
@@ -1526,7 +1547,7 @@ Public Partial Class PalletScannerView
             ' piece. Check every matching SSI + Client pair, not only the
             ' product_id of the latest PASS inspection.
             Dim alreadyIn = RejectionAuthorizationData.FindPackedSerial(
-                selectedPart.Id, firstQr.Text.Trim(), fullClientCode)
+                selectedPart.Id, ssiFullCode, fullClientCode)
             If alreadyIn <> "" Then
                 Dim sameContainer = String.Equals(alreadyIn, activeContainer?.Code,
                                                   StringComparison.OrdinalIgnoreCase)
@@ -1538,8 +1559,9 @@ Public Partial Class PalletScannerView
             End If
 
             SetQWallStatus("VERIFIED")
-            verifiedSsi = firstQr.Text.Trim()
+            verifiedSsi = ssiFullCode
             verifiedClient = fullClientCode
+            verifiedScanInput = firstQr.Text.Trim()
             UpdatePackingButtons()
             If activeContainer Is Nothing Then
                 scanStatus.ForeColor = Color.DarkRed

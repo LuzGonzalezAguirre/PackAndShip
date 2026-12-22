@@ -395,7 +395,9 @@ Public Partial Class PalletScannerView
         End Try
     End Function
 
-    Private Sub RejectPiece(kind As String, detail As String)
+    Private Sub RejectPiece(kind As String, detail As String,
+                            Optional resolvedSsi As String = Nothing,
+                            Optional resolvedClient As String = Nothing)
         ResetVerification()
         scanStatus.ForeColor = Color.DarkRed
         scanStatus.Text = "RECHAZADO: " & detail
@@ -409,8 +411,9 @@ Public Partial Class PalletScannerView
                 .ContainerId = activeContainer.Id,
                 .ActorUserId = SessionContext.UserId,
                 .RejectionType = kind,
-                .SsiCode = firstQr.Text.Trim(),
-                .ClientCode = secondQr.Text.Trim(),
+                .SsiCode = If(resolvedSsi, If(IsJohnDeereClientScan(), "", firstQr.Text.Trim())),
+                .ClientCode = If(resolvedClient, If(IsJohnDeereClientScan(),
+                    firstQr.Text.Trim(), secondQr.Text.Trim())),
                 .Reason = detail
             }
             ScanRejectionHold.Save(incident)
@@ -654,6 +657,7 @@ Public Partial Class PalletScannerView
     Private Sub ConfigureScanMode()
         Dim singleScan = selectedRule IsNot Nothing AndAlso selectedRule.ScanCount = 1
         Dim clientOnly = IsJohnDeereClientScan()
+        ssiCaption.Text = If(clientOnly, "01  QR DEL CLIENTE", "01  SERIE SSI")
         scanHelp.Text = If(clientOnly, "Escanea el QR del cliente John Deere una vez.",
             If(singleScan, "Escanea SSI una vez. La serie del cliente se genera según el modelo.",
                 "Escanea primero SSI y luego cliente. Presiona Enter después de cada código."))
@@ -1537,7 +1541,7 @@ Public Partial Class PalletScannerView
             Dim qwall = QWallPassValidator.Verify(selectedPart.Id, ssiFullCode, fullClientCode)
             If Not qwall.Verified Then
                 SetQWallStatus("RECHAZADO")
-                RejectPiece("QWALL_REJECT", qwall.Message)
+                RejectPiece("QWALL_REJECT", qwall.Message, ssiFullCode, fullClientCode)
                 Return
             End If
 
@@ -1554,7 +1558,8 @@ Public Partial Class PalletScannerView
                 RejectPiece(If(sameContainer, "DUPLICATE_SAME", "DUPLICATE_OTHER"),
                             If(sameContainer,
                                "La pieza ya esta registrada en ESTE MISMO CONTENEDOR: " & alreadyIn,
-                               "La pieza ya esta registrada en OTRO CONTENEDOR: " & alreadyIn))
+                               "La pieza ya esta registrada en OTRO CONTENEDOR: " & alreadyIn),
+                            ssiFullCode, fullClientCode)
                 Return
             End If
 

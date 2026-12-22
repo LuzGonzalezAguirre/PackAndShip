@@ -29,6 +29,7 @@ Public Class PalletHistoryForm
 
     Public Sub New()
         InitializeComponent()
+        Me.Text = "Historial de cajas y pallets"
         statusPicker.Items.AddRange(New Object() {"All", "OPEN", "CLOSED", "PARTIAL", "TRANSFERRED", "CANCELLED"})
         statusPicker.SelectedIndex = 0
         fromPicker.Value = DateTime.Today.AddMonths(-3)
@@ -86,12 +87,14 @@ Public Class PalletHistoryForm
             Dim data = PaSHistoryData.SearchContainers(
                 searchCode.Text, searchModel.Text, status, fromPicker.Value, toPicker.Value)
             grid.DataSource = data
+            If grid.Columns.Contains("Pallet") Then grid.Columns("Pallet").HeaderText = "Código"
+            If grid.Columns.Contains("TipoEmpaque") Then grid.Columns("TipoEmpaque").HeaderText = "Tipo"
             If grid.Columns.Contains("ContainerId") Then grid.Columns("ContainerId").Visible = False
             Dim packed As Long = 0
             For Each r As DataRow In data.Rows
                 packed += Convert.ToInt64(r("Packed"))
             Next
-            summary.Text = "Pallets: " & data.Rows.Count & "  |  Piezas empacadas actuales: " & packed & "     "
+            summary.Text = "Empaques: " & data.Rows.Count & "  |  Piezas empacadas actuales: " & packed & "     "
             If grid.Rows.Count = 0 Then
                 selectedId = 0
                 pieces.DataSource = Nothing

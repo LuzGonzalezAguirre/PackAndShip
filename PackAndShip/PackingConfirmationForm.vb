@@ -27,9 +27,9 @@ Public NotInheritable Partial Class PackingConfirmationForm
         codeLabel.Text = unit.ToUpperInvariant() & "  " & code
         number.Text = count & " / " & count
         message.Text = If(isFinal,
-            "Último nivel " & level & " of " & levels & " está completo." & Environment.NewLine &
+            "Último nivel " & level & " de " & levels & " está completo." & Environment.NewLine &
             "¿Todas las piezas están empacadas físicamente? Confirma para cerrar el nivel y " & article & ".",
-            "Nivel " & level & " of " & levels & " está completo." & Environment.NewLine &
+            "Nivel " & level & " de " & levels & " está completo." & Environment.NewLine &
             "¿Todas las piezas están empacadas físicamente? Confirma para abrir el siguiente nivel.")
         yesButton.Text = If(isFinal, If(isBox, "SÍ — COMPLETAR CAJA", "SÍ — COMPLETAR PALLET"),
                             "SÍ — SIGUIENTE NIVEL")

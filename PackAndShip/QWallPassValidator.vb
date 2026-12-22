@@ -14,6 +14,39 @@ Public NotInheritable Class QWallPassValidator
     Private Sub New()
     End Sub
 
+    ' Para John Deere con QR de cliente, recupera la serie SSI REAL de Q-Wall.
+    ' Falla si no hay coincidencia o el mismo QR apunta a distintas SSI.
+    Public Shared Function ResolveSsiForClient(partId As Integer, clientFullCode As String) As String
+        If partId <= 0 OrElse String.IsNullOrWhiteSpace(clientFullCode) Then
+            Throw New InvalidOperationException("Modelo y QR de cliente obligatorios.")
+        End If
+        Using cn = PackAndShipData.CreateConnection()
+            Using cmd As New SqlCommand(
+                "SELECT DISTINCT TOP (2) p.frameSN FROM dbo.ssi_Products p " &
+                "WHERE p.pn_id=@part AND p.fpcaSN=@client " &
+                "AND p.frameSN IS NOT NULL AND LTRIM(RTRIM(p.frameSN))<>'' " &
+                "ORDER BY p.frameSN", cn)
+                cmd.Parameters.Add("@part", SqlDbType.Int).Value = partId
+                cmd.Parameters.Add("@client", SqlDbType.NVarChar, 200).Value = clientFullCode.Trim()
+                Dim matches As New List(Of String)()
+                Using rd = cmd.ExecuteReader()
+                    While rd.Read()
+                        matches.Add(rd.GetString(0))
+                    End While
+                End Using
+                If matches.Count = 0 Then
+                    Throw New InvalidOperationException(
+                        "El QR de cliente no tiene una serie SSI asociada en Q-Wall.")
+                End If
+                If matches.Count <> 1 Then
+                    Throw New InvalidOperationException(
+                        "Este QR de cliente tiene distintas series SSI en Q-Wall. Revisión de Calidad requerida.")
+                End If
+                Return matches(0)
+            End Using
+        End Using
+    End Function
+
     Public Shared Function Verify(partId As Integer, ssiFullCode As String,
                                   clientFullCode As String) As QWallPassResult
         If partId <= 0 OrElse String.IsNullOrWhiteSpace(ssiFullCode) OrElse

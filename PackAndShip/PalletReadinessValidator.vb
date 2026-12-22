@@ -70,12 +70,19 @@ Public NotInheritable Class PalletReadinessValidator
         End If
         Dim main = items.Where(Function(f) f.FieldTarget = "frameSN").ToList()
         Dim client = items.Where(Function(f) f.FieldTarget = "volvoSerialNumber").ToList()
-        If main.Count <> 1 OrElse main(0).ScanIndex <> 0 Then
-            Return "El primer escaneo debe extraer exactamente una serie SSI (frameSN)."
+        Dim isJohnDeere = String.Equals(part.BusinessUnit.Trim(), "JOHN DEERE",
+                                         StringComparison.OrdinalIgnoreCase)
+        Dim clientOnlyScan = rule.ScanCount = 1 AndAlso isJohnDeere AndAlso
+                             main.Count = 0 AndAlso client.Count = 1 AndAlso
+                             client(0).ScanIndex = 0
+        If Not clientOnlyScan Then
+            If main.Count <> 1 OrElse main(0).ScanIndex <> 0 Then
+                Return "El primer escaneo debe extraer exactamente una serie SSI (frameSN)."
+            End If
         End If
         If rule.ScanCount = 1 Then
-            If client.Count <> 0 Then
-                Return "Una regla de escaneo único no puede pedir una segunda serie del cliente."
+            If Not clientOnlyScan AndAlso client.Count <> 0 Then
+                Return "Una regla de escaneo SSI único no puede pedir una segunda serie del cliente."
             End If
         ElseIf client.Count <> 1 OrElse client(0).ScanIndex <> 1 Then
             Return "El segundo escaneo debe extraer exactamente una serie del cliente."

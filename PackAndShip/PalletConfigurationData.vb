@@ -15,6 +15,7 @@ Public NotInheritable Class PaSPart
     Public Property BusinessUnitId As Integer?
     Public Property BusinessUnit As String = ""
     Public Property Configured As Boolean
+    Public Property PackagingType As String = "PALLET"
     Public Overrides Function ToString() As String
         Return Number
     End Function
@@ -37,10 +38,12 @@ Public NotInheritable Class PalletConfigurationData
         Using cn = PackAndShipData.CreateConnection()
             Const sql As String =
                 "SELECT p.pn_id, p.ssiPN, p.volvoProductNumber, p.bu_id, ISNULL(b.bu_name, ''), " &
-                "CASE WHEN c.configuration_id IS NULL THEN CAST(0 AS BIT) ELSE CAST(1 AS BIT) END " &
+                "CASE WHEN c.configuration_id IS NULL THEN CAST(0 AS BIT) ELSE CAST(1 AS BIT) END, " &
+                "COALESCE(pack.packaging_type, 'PALLET') " &
                 "FROM dbo.ssi_PartNumbers p " &
                 "LEFT JOIN dbo.ssi_BusinessUnits b ON b.bu_id = p.bu_id " &
                 "LEFT JOIN dbo.ssi_PaS_PalletConfigurations c ON c.pn_id = p.pn_id " &
+                "LEFT JOIN dbo.ssi_PaS_BusinessUnitPackaging pack ON pack.bu_id=p.bu_id " &
                 "ORDER BY p.ssiPN, p.pn_id"
             Using cmd As New SqlCommand(sql, cn)
                 Using rd = cmd.ExecuteReader()
@@ -51,7 +54,8 @@ Public NotInheritable Class PalletConfigurationData
                             .ClientNumber = If(rd.IsDBNull(2), "", rd.GetString(2)),
                             .BusinessUnitId = If(rd.IsDBNull(3), CType(Nothing, Integer?), rd.GetInt32(3)),
                             .BusinessUnit = rd.GetString(4),
-                            .Configured = rd.GetBoolean(5)
+                            .Configured = rd.GetBoolean(5),
+                            .PackagingType = rd.GetString(6)
                         })
                     End While
                 End Using
@@ -59,6 +63,51 @@ Public NotInheritable Class PalletConfigurationData
         End Using
         Return result
     End Function
+
+    ' La unidad de empaque es una preferencia del cliente, nunca de Q-Wall.
+    Public Shared Sub SaveBusinessUnitPackagingType(businessUnitId As Integer, packagingType As String)
+        If businessUnitId <= 0 Then Throw New ArgumentException("Selecciona un cliente.")
+        If packagingType <> "BOX" AndAlso packagingType <> "PALLET" Then
+            Throw New ArgumentException("Tipo de empaque no permitido.")
+        End If
+        Using cn = PackAndShipData.CreateConnection()
+            Using tx = cn.BeginTransaction(IsolationLevel.Serializable)
+                Try
+                    Using cmd As New SqlCommand(
+                        "SELECT COUNT(*) FROM dbo.ssi_PaS_Users u " &
+                        "JOIN dbo.ssi_PaS_Roles r ON r.role_id=u.role_id " &
+                        "WHERE u.user_id=@actor AND u.is_active=1 AND r.can_modify_setup=1", cn, tx)
+                        cmd.Parameters.Add("@actor", SqlDbType.Int).Value = SessionContext.UserId
+                        If SessionContext.UserId <= 0 OrElse Convert.ToInt32(cmd.ExecuteScalar()) <> 1 Then
+                            Throw New UnauthorizedAccessException("No tienes permisos para cambiar la configuración.")
+                        End If
+                    End Using
+                    Using cmd As New SqlCommand(
+                        "SELECT COUNT(*) FROM dbo.ssi_BusinessUnits WITH (HOLDLOCK) WHERE bu_id=@bu", cn, tx)
+                        cmd.Parameters.Add("@bu", SqlDbType.Int).Value = businessUnitId
+                        If Convert.ToInt32(cmd.ExecuteScalar()) <> 1 Then
+                            Throw New InvalidOperationException("El cliente no existe en CCS.")
+                        End If
+                    End Using
+                    Using cmd As New SqlCommand(
+                        "IF EXISTS(SELECT 1 FROM dbo.ssi_PaS_BusinessUnitPackaging WITH (UPDLOCK,HOLDLOCK) WHERE bu_id=@bu) " &
+                        "UPDATE dbo.ssi_PaS_BusinessUnitPackaging SET packaging_type=@type, " &
+                        "updated_by_user_id=@actor,updated_at=SYSUTCDATETIME() WHERE bu_id=@bu " &
+                        "ELSE INSERT dbo.ssi_PaS_BusinessUnitPackaging(bu_id,packaging_type,updated_by_user_id) " &
+                        "VALUES(@bu,@type,@actor)", cn, tx)
+                        cmd.Parameters.Add("@bu", SqlDbType.Int).Value = businessUnitId
+                        cmd.Parameters.Add("@type", SqlDbType.VarChar, 6).Value = packagingType
+                        cmd.Parameters.Add("@actor", SqlDbType.Int).Value = SessionContext.UserId
+                        cmd.ExecuteNonQuery()
+                    End Using
+                    tx.Commit()
+                Catch
+                    tx.Rollback()
+                    Throw
+                End Try
+            End Using
+        End Using
+    End Sub
 
     Public Shared Function GetConfiguration(partId As Integer) As PalletConfiguration
         Using cn = PackAndShipData.CreateConnection()

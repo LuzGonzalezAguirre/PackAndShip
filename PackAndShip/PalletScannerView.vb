@@ -607,6 +607,7 @@ Public Partial Class PalletScannerView
         modelReadinessProblem = "Selecciona un modelo."
         ShowConfiguredPalletMetrics()
         Dim part = TryCast(partPicker.SelectedItem, PaSPart)
+        UpdatePackageLabels()
         If part Is Nothing Then
             ConfigureScanMode()
             UpdateScannerAvailability()
@@ -745,7 +746,7 @@ Public Partial Class PalletScannerView
         confirmAgain.Visible = levelButton.Enabled
         confirmAgain.Text = If(current IsNot Nothing AndAlso
                                current.LevelNumber = activeContainer.Levels.Count,
-                               "Confirmar cierre final del pallet",
+                               "Confirmar cierre final de " & PackageNoun(),
                                "Confirmar nivel empacado")
     End Sub
 
@@ -883,6 +884,23 @@ Public Partial Class PalletScannerView
     End Sub
 
     ' Indicadores sin pallet abierto: muestran la configuración del modelo seleccionado.
+    Private Function PackageNoun() As String
+        Dim part = TryCast(partPicker.SelectedItem, PaSPart)
+        Dim kind = If(activeContainer Is Nothing,
+                      If(part Is Nothing, "PALLET", part.PackagingType),
+                      activeContainer.PackagingType)
+        Return If(String.Equals(kind, "BOX", StringComparison.OrdinalIgnoreCase),
+                  "caja", "pallet")
+    End Function
+
+    Private Sub UpdatePackageLabels()
+        Dim unit = PackageNoun()
+        captionContainer.Text = If(unit = "caja", "N.º DE CAJA:", "N.º DE PALLET:")
+        Label1.Text = captionContainer.Text
+        progressTitle.Text = If(unit = "caja", "AVANCE DE CAJA", "AVANCE DEL PALLET")
+        lblPalletPiecesCaption.Text = If(unit = "caja", "PIEZAS POR CAJA", "PIEZAS POR PALLET")
+    End Sub
+
     Private Sub ShowConfiguredPalletMetrics()
         Dim configuration = selectedConfiguration
         If configuration Is Nothing OrElse Not configuration.IsActive Then
@@ -920,6 +938,7 @@ Public Partial Class PalletScannerView
         If activeContainer Is Nothing Then
             Throw New InvalidOperationException("No se encontró el contenedor.")
         End If
+        UpdatePackageLabels()
         lbl_lot.Text = activeContainer.Code
         RefreshLevelScanGrid()
         Dim current = activeContainer.CurrentLevel
@@ -959,7 +978,8 @@ Public Partial Class PalletScannerView
             levelTiles.ResumeLayout()
         End Try
 
-        buildState.Text = "Contenedor: " & activeContainer.Code & "  |  " & EstadoPalletVisible(activeContainer.Status)
+        buildState.Text = If(PackageNoun() = "caja", "Caja: ", "Pallet: ") &
+                          activeContainer.Code & "  |  " & EstadoPalletVisible(activeContainer.Status)
         If activeContainer.Status <> "OPEN" AndAlso
            ConnectionRecovery.Pending() Is Nothing AndAlso
            ScanRejectionHold.Pending() Is Nothing Then
@@ -1153,7 +1173,7 @@ Public Partial Class PalletScannerView
         secondQr.Clear()
         containerInput.Clear()
         scannedList.Items.Clear()
-        scannedList.Items.Add("No hay pallet activo. Ingresa o escanea el siguiente contenedor.")
+        scannedList.Items.Add("No hay " & PackageNoun() & " activo. Ingresa o escanea el siguiente código.")
         lbl_lot.Text = "P######"
         scanTable = New System.Data.DataTable()
         displayedContainerId = 0
@@ -1166,7 +1186,8 @@ Public Partial Class PalletScannerView
         lblLevelsCount.Text = "0 / 0"
         lblLevelPiecesCount.Text = "0 / 0"
         lblPalletPiecesCount.Text = "0 / 0"
-        buildState.Text = "Listo para el siguiente pallet"
+        buildState.Text = "Listo para la siguiente " & PackageNoun()
+        UpdatePackageLabels()
         SetQWallStatus("Verificar al escanear")
         UpdateScannerAvailability()
         containerInput.Focus()
@@ -1298,7 +1319,7 @@ Public Partial Class PalletScannerView
             Dim isLast = current.LevelNumber = activeContainer.Levels.Count
             Using dialog As New PackingConfirmationForm(
                 activeContainer.Code, current.LevelNumber, activeContainer.Levels.Count,
-                current.RequiredPieces, isLast)
+                current.RequiredPieces, isLast, activeContainer.PackagingType)
                 If dialog.ShowDialog(FindForm()) <> DialogResult.OK Then
                     scanStatus.ForeColor = Color.FromArgb(149, 94, 13)
                     scanStatus.Text = "El nivel está completo. Confirma el empaque físico para continuar."
@@ -1349,9 +1370,11 @@ Public Partial Class PalletScannerView
             ResetVerification()
             RefreshContainer()
             Dim closedCode = activeContainer.Code
+            Dim unit = PackageNoun()
             ResetAfterPalletClosed(closedCode)
             scanStatus.ForeColor = Color.DarkGreen
-            scanStatus.Text = "Pallet " & closedCode & " completado. Listo para el siguiente contenedor."
+            scanStatus.Text = unit.ToUpperInvariant() & " " & closedCode &
+                              " completado. Listo para el siguiente contenedor."
         Catch ex As Exception
             ShowPackingError(ex)
         End Try
@@ -1377,9 +1400,10 @@ Public Partial Class PalletScannerView
                 Throw New InvalidOperationException("CCS no confirmó el cierre parcial.")
             End If
             Dim closedCode = activeContainer.Code
+            Dim unit = PackageNoun()
             ResetAfterPalletClosed(closedCode)
             scanStatus.ForeColor = Color.DarkGreen
-            scanStatus.Text = "Pallet parcial " & closedCode & " cerrado con autorizaciones."
+            scanStatus.Text = unit & " parcial " & closedCode & " cerrado con autorizaciones."
         Catch ex As Exception
             ShowPackingError(ex)
         End Try

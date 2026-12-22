@@ -17,6 +17,7 @@ Public NotInheritable Partial Class PackingConfirmationForm
             If(isFinal, Color.FromArgb(28, 113, 83), PaSTheme.Navy)
         Dim isBox = String.Equals(packagingType, "BOX", StringComparison.OrdinalIgnoreCase)
         Dim unit = If(isBox, "caja", "pallet")
+        Dim article = If(isBox, "la caja", "el pallet")
         Me.Text = If(isFinal, "Finalizar " & unit, "Confirmar nivel completo")
         band.BackColor = accent
         number.ForeColor = accent
@@ -27,7 +28,7 @@ Public NotInheritable Partial Class PackingConfirmationForm
         number.Text = count & " / " & count
         message.Text = If(isFinal,
             "Último nivel " & level & " of " & levels & " está completo." & Environment.NewLine &
-            "¿Todas las piezas están empacadas físicamente? Confirma para cerrar el nivel y la " & unit & ".",
+            "¿Todas las piezas están empacadas físicamente? Confirma para cerrar el nivel y " & article & ".",
             "Nivel " & level & " of " & levels & " está completo." & Environment.NewLine &
             "¿Todas las piezas están empacadas físicamente? Confirma para abrir el siguiente nivel.")
         yesButton.Text = If(isFinal, If(isBox, "SÍ — COMPLETAR CAJA", "SÍ — COMPLETAR PALLET"),
